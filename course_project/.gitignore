@@ -4,7 +4,7 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Trọng số mô hình & Artifacts nặng (Tuyệt đối không đẩy lên Git)
+# Trọng số mô hình & Artifacts nặng (Quản lý bởi DVC — Tuyệt đối không đẩy lên Git)
 *.pth
 *.pt
 *.onnx
@@ -12,13 +12,31 @@ __pycache__/
 *.h5
 checkpoints/
 weights/
+outputs/checkpoints/
 
-# Môi trường ảo & Biến môi trường
+# Dữ liệu thô và dữ liệu tiền xử lý (Quản lý bởi DVC — Chỉ giữ .gitkeep & *.dvc)
+data/raw/*.csv
+data/raw/PRSA_Data_*/
+data/preprocess/*.csv
+data/preprocess/*.pkl
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Môi trường ảo, Biến môi trường & Bí mật cục bộ (DagsHub / DVC / MLflow)
 venv/
 .venv/
 env/
 .env
-data/preprocess/train.csv
+.env.*
+!.env.example
+.dvc/config.local
+.dvc/tmp/
+.dvc/cache/
+mlruns/
+mlartifacts/
+mlflow.db
+models/*.pkl
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
 

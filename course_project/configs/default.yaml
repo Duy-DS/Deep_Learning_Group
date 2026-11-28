@@ -177,3 +177,23 @@ ablation:
   skip_existing: true
   with_finetune: false
   with_wp02_baseline: false            # Bật true hoặc truyền --with-wp02-baseline để xuất bảng đối chứng WP02
+
+mlops:
+  dagshub_owner: ""                    # Tên tài khoản/tổ chức DagsHub (ưu tiên ghi đè qua .env: DAGSHUB_OWNER)
+  dagshub_repo: ""                     # Tên repo DagsHub riêng cho course_project (ghi đè qua .env: DAGSHUB_REPO)
+  dvc_remote_name: "dagshub"           # Tên DVC remote mặc định
+  dvc_protocol: "s3"                   # "s3" (ổn định khi đẩy nhiều checkpoint) | "https"
+  tracking_uri: ""                     # Để trống sẽ tự suy ra https://dagshub.com/{owner}/{repo}.mlflow
+  offline_fallback: true               # Tự động chuyển về local MLflow store khi chưa có token hoặc mất mạng
+  local_tracking_uri: "sqlite:///mlruns/mlflow.db"
+  local_artifact_root: "mlruns/artifacts"
+  experiments:
+    pretrain: "BPM25_Global_Pretraining"
+    finetune: "BPM25_Station_Finetuning"
+    ablation_xai: "BPM25_Ablation_And_XAI"
+  registry:
+    enabled: true
+    model_prefix: "BPM25"
+    default_alias: "candidate"
+    champion_alias: "champion"
+    log_checkpoint_artifact: true      # Đính kèm gói đồng bộ (checkpoint .pt + scaler .joblib + manifest)
