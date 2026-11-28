@@ -1,0 +1,294 @@
+"""Bộ phân giải và nạp đồng bộ cặp (Checkpoint + Scaler) phục vụ WP04 & WP05.
+
+Đảm bảo mọi consumer (XAI, Streamlit Dashboard, Script đánh giá) luôn nạp
+đúng kiến trúc có bọc `RevINModelWrapper` / `ResidualAnchorWrapper` khớp 100%
+với trọng số đã lưu và kiểm định số chiều đặc trưng của `StandardScaler`.
+Hỗ trợ thứ tự tìm kiếm tự động: Cục bộ (local) → DVC (`dvc pull`) → MLflow Registry.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Literal, Optional
+
+import joblib
+import torch
+import torch.nn as nn
+from sklearn.preprocessing import StandardScaler
+
+from src.mlops.sync_experiments import CONTRACT_NAME_MAP
+from src.mlops.tracker import DagsHubMLflowTracker
+from training_loop import build_model
+
+
+@dataclass
+class ModelBundle:
+    """Gói đối tượng đã nạp hoàn chỉnh sẵn sàng suy luận và giải thích XAI."""
+
+    model: nn.Module
+    scaler: Optional[StandardScaler]
+    feature_cols: List[str]
+    metadata: Dict[str, Any]
+    checkpoint_path: Path
+    scaler_path: Optional[Path]
+    source: Literal["local", "dvc", "mlflow"]
+
+
+class ArtifactResolver:
+    """Lớp phân giải đường dẫn và nạp đồng bộ mô hình + scaler từ Local / DVC / MLflow."""
+
+    def __init__(
+        self,
+        project_root: Path | str = ".",
+        output_dir: Path | str = "outputs",
+        tracker: Optional[DagsHubMLflowTracker] = None,
+        dvc_pull_fn: Optional[Callable[[Path], bool]] = None,
+    ) -> None:
+        """Khởi tạo bộ phân giải artifact.
+
+        Tham số:
+            project_root: Thư mục gốc của `course_project`.
+            output_dir: Thư mục chứa `checkpoints/`.
+            tracker: Trình kết nối `DagsHubMLflowTracker` (tùy chọn cho fallback MLflow).
+            dvc_pull_fn: Hàm kéo tệp từ DVC (có thể truyền vào để kiểm thử độc lập).
+        """
+        self.project_root = Path(project_root).resolve()
+        out_path = Path(output_dir)
+        self.output_dir = (
+            out_path if out_path.is_absolute() else (self.project_root / out_path)
+        ).resolve()
+        self.tracker = tracker
+        self._dvc_pull_fn = dvc_pull_fn or self._default_dvc_pull
+
+    def _default_dvc_pull(self, target_path: Path) -> bool:
+        """Thực thi `dvc pull` cho một tệp đích cụ thể khi máy cục bộ chưa có dữ liệu."""
+        try:
+            rel_target = target_path.relative_to(self.project_root)
+        except ValueError:
+            rel_target = target_path
+        try:
+            subprocess.run(
+                ["dvc", "pull", str(rel_target)],
+                cwd=self.project_root,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return target_path.exists()
+        except Exception:
+            return False
+
+    def _resolve_checkpoint_path(
+        self,
+        model_name: str,
+        mode: str,
+        horizon: int,
+        station: Optional[str] = None,
+        seed: Optional[int] = None,
+        ckpt_source: Literal["wp03", "wp02"] = "wp03",
+    ) -> Path:
+        """Xác định đường dẫn chuẩn tới tệp checkpoint toàn cục hoặc theo từng trạm."""
+        m = model_name.strip().lower()
+        if station:
+            return (
+                self.output_dir
+                / "checkpoints"
+                / "stations"
+                / station
+                / f"{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt"
+            )
+        if ckpt_source == "wp02":
+            seed_val = seed if seed is not None else 42
+            return (
+                self.output_dir
+                / "checkpoints"
+                / "wp02_baseline"
+                / f"{m}_h{horizon}_seed{seed_val}_best.pth"
+            )
+        if seed is not None:
+            return (
+                self.output_dir
+                / "checkpoints"
+                / "global"
+                / f"{m}_{mode}_H{horizon}_seed{seed}_pretrained.pt"
+            )
+        return self.output_dir / "checkpoints" / "global" / f"{m}_{mode}_H{horizon}_pretrained.pt"
+
+    def _resolve_scaler_path(self, mode: str) -> Path:
+        """Trả về đường dẫn chuẩn của `StandardScaler` tương ứng chế độ đặc trưng."""
+        return self.output_dir / "checkpoints" / "global" / f"scaler_12stations_{mode}.joblib"
+
+    def _pull_bundle_from_mlflow(
+        self,
+        model_name: str,
+        mode: str,
+        horizon: int,
+        alias: Optional[str] = None,
+    ) -> Optional[tuple[Path, Optional[Path]]]:
+        """Tải gói `model_bundle` từ MLflow Model Registry trên DagsHub về bộ nhớ đệm cục bộ."""
+        if self.tracker is None:
+            return None
+        client = self.tracker.get_client()
+        reg_cfg = self.tracker.config.registry
+        canonical = CONTRACT_NAME_MAP.get(model_name.lower(), model_name)
+        reg_name = f"{reg_cfg.model_prefix}_{canonical}_{mode}_H{horizon}"
+
+        mv = None
+        target_alias = alias or reg_cfg.champion_alias
+        try:
+            mv = client.get_model_version_by_alias(reg_name, target_alias)
+        except Exception:
+            versions = client.search_model_versions(f"name='{reg_name}'")
+            if versions:
+                mv = max(versions, key=lambda v: int(v.version))
+        if mv is None:
+            return None
+
+        cache_dir = Path(tempfile.mkdtemp(prefix=f"bpm25_mlflow_{model_name}_"))
+        downloaded = Path(
+            client.download_artifacts(mv.run_id, "model_bundle", dst_path=str(cache_dir))
+        )
+        manifest_path = downloaded / "bundle_manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            ckpt_file = downloaded / manifest["checkpoint_filename"]
+            scaler_name = manifest.get("scaler_filename")
+            scaler_file = (downloaded / scaler_name) if scaler_name else None
+            if ckpt_file.exists():
+                return ckpt_file, (scaler_file if (scaler_file and scaler_file.exists()) else None)
+
+        pts = sorted(downloaded.glob("*.pt")) + sorted(downloaded.glob("*.pth"))
+        scalers = sorted(downloaded.glob("*.joblib"))
+        if not pts:
+            return None
+        return pts[0], (scalers[0] if scalers else None)
+
+    def _load_and_validate_scaler(
+        self,
+        scaler_path: Path,
+        expected_features: int,
+    ) -> StandardScaler:
+        """Nạp `StandardScaler` và kiểm định chặt số chiều đặc trưng khớp với checkpoint."""
+        scaler: StandardScaler = joblib.load(scaler_path)
+        n_in = getattr(scaler, "n_features_in_", None)
+        if n_in is not None and int(n_in) != expected_features:
+            raise ValueError(
+                f"Số đặc trưng của scaler ({n_in}) tại '{scaler_path}' không khớp với "
+                f"số đặc trưng đầu vào của checkpoint ({expected_features})."
+            )
+        return scaler
+
+    def load_model_bundle(
+        self,
+        model_name: str,
+        mode: Literal["multivariate", "univariate"] = "multivariate",
+        horizon: int = 24,
+        station: Optional[str] = None,
+        seed: Optional[int] = None,
+        ckpt_source: Literal["wp03", "wp02"] = "wp03",
+        device: str = "cpu",
+        require_scaler: bool = True,
+        mlflow_alias: Optional[str] = None,
+    ) -> ModelBundle:
+        """Nạp trọn bộ `(model, scaler, feature_cols, metadata)` với cơ chế fallback tự động.
+
+        Thứ tự ưu tiên tìm kiếm:
+        1. Tệp cục bộ trong `outputs/checkpoints/`.
+        2. Kéo tự động qua DVC (`dvc pull`).
+        3. Tải gói `model_bundle` từ MLflow Model Registry trên DagsHub.
+
+        Trả về:
+            ModelBundle: Gói mô hình ở chế độ `.eval()` cùng bộ chuẩn hóa đã kiểm định.
+
+        Ngoại lệ:
+            FileNotFoundError: Nếu không tìm thấy checkpoint (hoặc scaler khi `require_scaler=True`).
+            ValueError: Nếu số đặc trưng của scaler lệch so với checkpoint.
+        """
+        ckpt_path = self._resolve_checkpoint_path(
+            model_name=model_name,
+            mode=mode,
+            horizon=horizon,
+            station=station,
+            seed=seed,
+            ckpt_source=ckpt_source,
+        )
+        scaler_path: Optional[Path] = self._resolve_scaler_path(mode=mode)
+        source: Literal["local", "dvc", "mlflow"] = "local"
+
+        if not ckpt_path.exists():
+            if self._dvc_pull_fn(ckpt_path) and ckpt_path.exists():
+                source = "dvc"
+            else:
+                pulled = self._pull_bundle_from_mlflow(
+                    model_name=model_name,
+                    mode=mode,
+                    horizon=horizon,
+                    alias=mlflow_alias,
+                )
+                if pulled is not None:
+                    ckpt_path, scaler_path = pulled
+                    source = "mlflow"
+
+        if not ckpt_path.exists():
+            raise FileNotFoundError(
+                f"Không tìm thấy checkpoint cho mô hình '{model_name}' (mode={mode}, H={horizon}) "
+                f"tại '{ckpt_path}' sau khi thử Local, DVC và MLflow."
+            )
+
+        if require_scaler and scaler_path is not None and not scaler_path.exists():
+            if self._dvc_pull_fn(scaler_path) and scaler_path.exists() and source == "local":
+                source = "dvc"
+
+        torch_device = torch.device(device)
+        raw_obj = torch.load(ckpt_path, map_location=torch_device, weights_only=True)
+        if isinstance(raw_obj, dict) and "model_state_dict" in raw_obj:
+            state_dict = raw_obj["model_state_dict"]
+            meta = {k: v for k, v in raw_obj.items() if k != "model_state_dict"}
+            use_wrappers = bool(meta.get("use_wrappers", True))
+        else:
+            state_dict = raw_obj
+            meta = {}
+            use_wrappers = any(
+                k.startswith(("model.", "backbone.", "res_scale", "station_bias"))
+                for k in state_dict.keys()
+            )
+
+        lookback = int(meta.get("lookback", 96))
+        ckpt_horizon = int(meta.get("horizon", horizon))
+        in_features = int(meta.get("in_features", 1 if mode == "univariate" else 31))
+        dropout = float(meta.get("dropout", 0.4))
+        feature_cols = list(meta.get("feature_cols", []))
+
+        model = build_model(
+            model_name=model_name,
+            lookback=lookback,
+            horizon=ckpt_horizon,
+            in_features=in_features,
+            device=torch_device,
+            dropout=dropout,
+            use_wrappers=use_wrappers,
+        )
+        model.load_state_dict(state_dict)
+        model.eval()
+
+        scaler: Optional[StandardScaler] = None
+        if scaler_path is not None and scaler_path.exists():
+            scaler = self._load_and_validate_scaler(scaler_path, expected_features=in_features)
+        elif require_scaler:
+            raise FileNotFoundError(
+                f"Thiếu bộ chuẩn hóa StandardScaler tại '{scaler_path}' cho mode='{mode}'."
+            )
+
+        return ModelBundle(
+            model=model,
+            scaler=scaler,
+            feature_cols=feature_cols,
+            metadata=meta,
+            checkpoint_path=ckpt_path,
+            scaler_path=scaler_path if (scaler_path and scaler_path.exists()) else None,
+            source=source,
+        )
