@@ -41,3 +41,4 @@ Lệnh chạy:
 [SUMMARY] Mô hình: ['dlinear', 'informer', 'informer_full', 'lstm', 'patchtst'] | Khung dự báo H: ['192', '24', '48', '96']
 [AUTO-DISCOVERY TEST] mlruns_dir= F:\Study Materials\specialized_subject\Deep Learning\Deep_Learning_Group\course_project\mlruns_test runs= 29 cols[:6]= ['Start Time', 'Duration', 'Run ID', 'Name', 'Source Name', 'Status']
 ```
+
