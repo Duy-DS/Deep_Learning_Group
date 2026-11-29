@@ -20,6 +20,7 @@ import torch
 import torch.nn as nn
 from sklearn.preprocessing import StandardScaler
 
+from src.mlops.dvc_setup import resolve_dvc_executable
 from src.mlops.sync_experiments import CONTRACT_NAME_MAP
 from src.mlops.tracker import DagsHubMLflowTracker
 from training_loop import build_model
@@ -72,7 +73,7 @@ class ArtifactResolver:
             rel_target = target_path
         try:
             subprocess.run(
-                ["dvc", "pull", str(rel_target)],
+                [resolve_dvc_executable(), "pull", str(rel_target)],
                 cwd=self.project_root,
                 capture_output=True,
                 text=True,

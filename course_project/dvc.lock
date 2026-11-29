@@ -870,3 +870,65 @@ stages:
       hash: md5
       md5: 15ad4070d91a2000d13bdfc528193f82
       size: 108988
+  mlops_sync:
+    cmd: python -m src.mlops.sync_experiments --config configs/default.yaml
+    deps:
+    - path: outputs/ablation/ablation_contracts.json
+      hash: md5
+      md5: fdcf2fcb3122707fd30fbd7bc585311a
+      size: 10134
+    - path: outputs/reports/before_vs_after_by_model_multivariate_H24.csv
+      hash: md5
+      md5: b30f7486f5d21bdbda22a847fbd111f8
+      size: 1507
+    - path: outputs/reports/global_pretrain_contracts_multivariate_H24.json
+      hash: md5
+      md5: 6ae45a3902dc37bfa6e4d728734f6641
+      size: 2885
+    - path: outputs/reports/ig_smog_spikes_attribution.json
+      hash: md5
+      md5: 350c800ce2c6d7013225ce93754f8b5b
+      size: 1805
+    - path: outputs/reports/shap_global_importance.json
+      hash: md5
+      md5: fcce4eaf9ae9afc22dbfcacb404f037d
+      size: 1749
+    - path: src/mlops/config.py
+      hash: md5
+      md5: 670f048637b17460256dda39defedf20
+      size: 8125
+    - path: src/mlops/sync_experiments.py
+      hash: md5
+      md5: d173b5be9825a08b27bb34ed2e13da5e
+      size: 40495
+    - path: src/mlops/tracker.py
+      hash: md5
+      md5: d562cf8e061e9d78a86f208147de38ad
+      size: 4949
+    params:
+      configs/default.yaml:
+        mlops:
+          dagshub_owner: ''
+          dagshub_repo: ''
+          dvc_remote_name: dagshub
+          dvc_protocol: s3
+          tracking_uri: ''
+          offline_fallback: true
+          local_tracking_uri: sqlite:///mlruns/mlflow.db
+          local_artifact_root: mlruns/artifacts
+          experiments:
+            pretrain: BPM25_Global_Pretraining
+            finetune: BPM25_Station_Finetuning
+            ablation_xai: BPM25_Ablation_And_XAI
+          registry:
+            enabled: true
+            model_prefix: BPM25
+            default_alias: candidate
+            champion_alias: champion
+            log_checkpoint_artifact: false
+            nested_runs: false
+    outs:
+    - path: outputs/reports/mlops_sync_summary.json
+      hash: md5
+      md5: 3182db475cf1ec137a0364ca74775db8
+      size: 465

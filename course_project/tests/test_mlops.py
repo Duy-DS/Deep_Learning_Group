@@ -28,7 +28,7 @@ from sklearn.preprocessing import StandardScaler
 
 from src.mlops.artifact_resolver import ArtifactResolver
 from src.mlops.config import MLOpsConfig
-from src.mlops.dvc_setup import DagsHubDVCConfigurator
+from src.mlops.dvc_setup import DagsHubDVCConfigurator, resolve_dvc_executable
 from src.mlops.sync_experiments import ExperimentSyncer
 from src.mlops.tracker import DagsHubMLflowTracker
 from training_loop import build_model
@@ -60,6 +60,7 @@ def _make_sample_config(tmp_path: Path) -> Path:
                 "default_alias": "candidate",
                 "champion_alias": "champion",
                 "log_checkpoint_artifact": True,
+                "nested_runs": True,
             },
         },
     }
@@ -479,3 +480,74 @@ def test_dvc_configurator_generates_secret_safe_commands() -> None:
     for cmd_str in cmds_https:
         if "tok_secret" in cmd_str:
             assert "--local" in cmd_str
+
+
+def test_resolve_dvc_executable_finds_venv_sibling() -> None:
+    resolved = resolve_dvc_executable()
+    assert Path(resolved).exists()
+    assert "dvc" in Path(resolved).name.lower()
+
+
+def test_experiment_syncer_compact_mode_logs_single_run_with_epoch_curve_and_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DAGSHUB_USER_TOKEN", raising=False)
+    cfg_path = _make_sample_config(tmp_path)
+    output_dir = tmp_path / "outputs"
+    report_dir = output_dir / "reports"
+    log_dir = output_dir / "logs"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    ckpt_path, _, _ = _create_fake_checkpoint_and_scaler(
+        output_dir, model_name="dlinear", mode="multivariate", horizon=24
+    )
+    pd.DataFrame(
+        [
+            {
+                "model": "dlinear",
+                "mode": "multivariate",
+                "horizon": 24,
+                "in_features": 31,
+                "num_seeds": 3,
+                "seeds": "42,1024,2026",
+                "mse_mean": 0.86,
+                "mae_mean": 0.61,
+                "checkpoint_path": str(ckpt_path),
+            }
+        ]
+    ).to_csv(report_dir / "global_pretrain_summary_multivariate_H24.csv", index=False)
+    pd.DataFrame(
+        [
+            {"model": "dlinear", "seed": 42, "best_dev_loss": 0.20, "test_mse": 0.85, "test_mae": 0.60},
+            {"model": "dlinear", "seed": 1024, "best_dev_loss": 0.25, "test_mse": 0.87, "test_mae": 0.62},
+        ]
+    ).to_csv(report_dir / "global_pretrain_runs_multivariate_H24.csv", index=False)
+    pd.DataFrame(
+        [
+            {"epoch": 1, "train_loss": 0.7, "dev_mse": 0.30},
+            {"epoch": 2, "train_loss": 0.5, "dev_mse": 0.20},
+        ]
+    ).to_csv(log_dir / "pretrain_dlinear_multivariate_H24_seed42.csv", index=False)
+
+    cfg = MLOpsConfig.from_yaml_and_env(config_path=cfg_path, env_path=tmp_path / "none.env")
+    cfg.registry.nested_runs = False
+    cfg.registry.log_checkpoint_artifact = False
+    tracker = DagsHubMLflowTracker(cfg)
+    syncer = ExperimentSyncer(tracker=tracker, project_root=tmp_path, output_dir=output_dir)
+
+    res = syncer.sync_pretraining()
+    assert res["synced"] == 1
+
+    client = MlflowClient(tracking_uri=tracker.active_tracking_uri)
+    exp = client.get_experiment_by_name("BPM25_Global_Pretraining")
+    assert exp is not None
+    runs = client.search_runs([exp.experiment_id])
+    assert len(runs) == 1  # Chế độ gọn chỉ tạo 1 run duy nhất
+    assert runs[0].data.metrics["seed42_test_mse"] == pytest.approx(0.85)
+    hist = client.get_metric_history(runs[0].info.run_id, "epoch_dev_mse")
+    assert [m.step for m in hist] == [1, 2]
+    bundle_files = [a.path for a in client.list_artifacts(runs[0].info.run_id, "model_bundle")]
+    assert any(p.endswith("bundle_manifest.json") for p in bundle_files)
+    assert any(p.endswith(".joblib") for p in bundle_files)
+    assert not any(p.endswith(".pt") for p in bundle_files)

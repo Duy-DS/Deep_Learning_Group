@@ -20,12 +20,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import mlflow
 import pandas as pd
+from mlflow.entities import Metric, Param, RunTag
 from mlflow.exceptions import MlflowException
 
 from src.mlops.config import MLOpsConfig
@@ -128,13 +130,56 @@ class ExperimentSyncer:
         except (TypeError, ValueError):
             return None
 
-    def _log_epoch_csv(self, csv_path: Path) -> None:
-        """Đọc tệp log CSV theo từng epoch và ghi toàn bộ đường cong metrics vào MLflow."""
+    def _log_batch_fields(
+        self,
+        run_id: str,
+        params: Optional[Dict[str, Any]] = None,
+        metrics: Optional[Dict[str, float]] = None,
+        tags: Optional[Dict[str, Any]] = None,
+        extra_metrics: Optional[List[Metric]] = None,
+    ) -> None:
+        """Gộp đồng thời params, metrics và tags thành 1 lệnh `log_batch` giảm HTTP round-trips."""
+        now_ms = int(time.time() * 1000)
+        param_entities = [
+            Param(key=str(k), value=str(v)[:500])
+            for k, v in (params or {}).items()
+            if v is not None
+        ]
+        metric_entities = [
+            Metric(key=str(k), value=float(v), timestamp=now_ms, step=0)
+            for k, v in (metrics or {}).items()
+            if v is not None
+        ]
+        if extra_metrics:
+            metric_entities.extend(extra_metrics)
+        tag_entities = [
+            RunTag(key=str(k), value=str(v))
+            for k, v in (tags or {}).items()
+            if v is not None
+        ]
+        client = self.tracker.get_client()
+        # Ghi tối đa 500 metrics mỗi chunk để an toàn trên DagsHub REST API
+        first_chunk = metric_entities[:500]
+        if param_entities or first_chunk or tag_entities:
+            client.log_batch(
+                run_id=run_id,
+                metrics=first_chunk,
+                params=param_entities,
+                tags=tag_entities,
+            )
+        for idx in range(500, len(metric_entities), 500):
+            client.log_batch(
+                run_id=run_id,
+                metrics=metric_entities[idx : idx + 500],
+            )
+
+    def _collect_epoch_metrics(self, csv_path: Path) -> List[Metric]:
+        """Đọc tệp log CSV theo từng epoch và chuyển thành danh sách `Metric` để ghi hàng loạt."""
         if not csv_path.exists():
-            return
+            return []
         df = pd.read_csv(csv_path)
         if df.empty or "epoch" not in df.columns:
-            return
+            return []
 
         epoch_col_map = {
             "train_loss": "epoch_train_loss",
@@ -147,19 +192,34 @@ class ExperimentSyncer:
             "dev_mae": "epoch_dev_mae",
             "lr": "epoch_lr",
         }
+        now_ms = int(time.time() * 1000)
+        batch: List[Metric] = []
         for _, row in df.iterrows():
             step_val = self._safe_float(row.get("epoch"))
             if step_val is None:
                 continue
             step = int(step_val)
-            metrics_at_step: Dict[str, float] = {}
             for src_col, dst_metric in epoch_col_map.items():
                 if src_col in df.columns:
                     val = self._safe_float(row.get(src_col))
                     if val is not None:
-                        metrics_at_step[dst_metric] = val
-            if metrics_at_step:
-                mlflow.log_metrics(metrics_at_step, step=step)
+                        batch.append(
+                            Metric(key=dst_metric, value=val, timestamp=now_ms, step=step)
+                        )
+        return batch
+
+    def _log_epoch_csv(self, csv_path: Path, run_id: Optional[str] = None) -> None:
+        """Đọc tệp log CSV theo từng epoch và ghi hàng loạt bằng `log_batch` vào MLflow."""
+        batch = self._collect_epoch_metrics(csv_path)
+        if not batch:
+            return
+
+        active = mlflow.active_run()
+        target_run_id = run_id or (active.info.run_id if active is not None else None)
+        if target_run_id is None:
+            return
+
+        self._log_batch_fields(run_id=target_run_id, extra_metrics=batch)
 
     def _log_model_bundle_and_register(
         self,
@@ -175,7 +235,7 @@ class ExperimentSyncer:
     ) -> Optional[str]:
         """Đóng gói cặp `(checkpoint + scaler + manifest)` lên MLflow và đăng ký Model Registry."""
         reg_cfg = self.tracker.config.registry
-        if not reg_cfg.log_checkpoint_artifact or ckpt_path is None or not ckpt_path.exists():
+        if ckpt_path is None or not ckpt_path.exists():
             return None
 
         manifest = {
@@ -183,6 +243,12 @@ class ExperimentSyncer:
             "mode": mode,
             "horizon": horizon,
             "checkpoint_filename": ckpt_path.name,
+            "dvc_checkpoint_relpath": (
+                ckpt_path.relative_to(self.project_root).as_posix()
+                if ckpt_path.is_relative_to(self.project_root)
+                else str(ckpt_path)
+            ),
+            "checkpoint_included_in_mlflow": bool(reg_cfg.log_checkpoint_artifact),
             "scaler_filename": scaler_path.name if (scaler_path and scaler_path.exists()) else None,
             "git_commit": git_commit,
             "sync_fingerprint": fingerprint,
@@ -192,7 +258,8 @@ class ExperimentSyncer:
 
         with tempfile.TemporaryDirectory(prefix="bpm25_bundle_") as tmp_dir:
             bundle_dir = Path(tmp_dir)
-            shutil.copy2(ckpt_path, bundle_dir / ckpt_path.name)
+            if reg_cfg.log_checkpoint_artifact:
+                shutil.copy2(ckpt_path, bundle_dir / ckpt_path.name)
             if scaler_path is not None and scaler_path.exists():
                 shutil.copy2(scaler_path, bundle_dir / scaler_path.name)
             (bundle_dir / "bundle_manifest.json").write_text(
@@ -210,24 +277,37 @@ class ExperimentSyncer:
         try:
             client.get_registered_model(registered_name)
         except MlflowException:
-            client.create_registered_model(
-                name=registered_name,
-                description=f"Gói mô hình & scaler chuẩn hóa dự báo PM2.5 Bắc Kinh ({canonical}, {mode}, H={horizon}).",
-            )
+            try:
+                client.create_registered_model(
+                    name=registered_name,
+                    description=f"Gói mô hình & scaler chuẩn hóa dự báo PM2.5 Bắc Kinh ({canonical}, {mode}, H={horizon}).",
+                )
+            except MlflowException as create_err:
+                if "RESOURCE_ALREADY_EXISTS" not in str(create_err):
+                    raise
 
         run_info = client.get_run(run_id).info
         model_source = f"{run_info.artifact_uri}/model_bundle"
-        mv = client.create_model_version(
-            name=registered_name,
-            source=model_source,
-            run_id=run_id,
-            tags={
-                "git_commit": git_commit,
-                "sync_fingerprint": fingerprint,
-                "mode": mode,
-                "horizon": str(horizon),
-            },
-        )
+        try:
+            mv = client.create_model_version(
+                name=registered_name,
+                source=model_source,
+                run_id=run_id,
+                tags={
+                    "git_commit": git_commit,
+                    "sync_fingerprint": fingerprint,
+                    "mode": mode,
+                    "horizon": str(horizon),
+                },
+                await_creation_for=0,
+            )
+        except MlflowException as reg_err:
+            print(
+                f"[WARN] Không thể đăng ký Model Registry '{registered_name}': {reg_err}. "
+                "Artifact model_bundle vẫn đã được lưu trong run.",
+                flush=True,
+            )
+            return None
 
         if reg_cfg.default_alias:
             try:
@@ -242,11 +322,14 @@ class ExperimentSyncer:
 
         return f"{registered_name}:v{mv.version}"
 
-    def sync_pretraining(self, force: bool = False) -> Dict[str, Any]:
+    def sync_pretraining(
+        self, force: bool = False, horizons: Optional[Sequence[int]] = None
+    ) -> Dict[str, Any]:
         """Đồng bộ toàn bộ kết quả Global Pre-training (Parent 3-seed + Nested Epoch Runs).
 
         Tham số:
             force: Nếu True, buộc đồng bộ lại kể cả khi `sync_fingerprint` đã tồn tại.
+            horizons: Danh sách khung dự báo H cần lọc (None = đồng bộ toàn bộ).
 
         Trả về:
             Dict chứa số lượng run đã đồng bộ (`synced`), bỏ qua (`skipped`) và danh sách model đã đăng ký.
@@ -254,6 +337,7 @@ class ExperimentSyncer:
         exp_id = self.tracker.ensure_experiment(self.tracker.config.experiments.pretrain)
         git_commit = self._get_git_commit()
         summary_files = sorted(self.report_dir.glob("global_pretrain_summary_*_H*.csv"))
+        allowed_horizons = set(horizons) if horizons else None
 
         synced = 0
         skipped = 0
@@ -270,6 +354,8 @@ class ExperimentSyncer:
             )
             file_mode = match.group(1) if match else "multivariate"
             file_horizon = int(match.group(2)) if match else 24
+            if allowed_horizons is not None and file_horizon not in allowed_horizons:
+                continue
 
             runs_csv = self.report_dir / f"global_pretrain_runs_{file_mode}_H{file_horizon}.csv"
             contracts_json = (
@@ -306,18 +392,8 @@ class ExperimentSyncer:
                     continue
 
                 run_name = f"pretrain_{model_name}_{mode}_H{horizon}"
+                print(f"[MLFLOW SYNC] Đang đẩy Pretrain: {run_name} (fp={fingerprint})", flush=True)
                 with mlflow.start_run(experiment_id=exp_id, run_name=run_name) as parent_run:
-                    mlflow.set_tags(
-                        {
-                            "pipeline_stage": "global_pretraining",
-                            "model_name": model_name,
-                            "mode": mode,
-                            "horizon": str(horizon),
-                            "git_commit": git_commit,
-                            "sync_fingerprint": fingerprint,
-                        }
-                    )
-
                     params: Dict[str, Any] = {
                         "model": model_name,
                         "mode": mode,
@@ -326,7 +402,6 @@ class ExperimentSyncer:
                     for p_col in ("in_features", "num_seeds", "seeds", "trainable_params"):
                         if p_col in df_summary.columns and pd.notna(row.get(p_col)):
                             params[p_col] = row[p_col]
-                    mlflow.log_params(params)
 
                     metric_map = {
                         "train_mse_mean": "train_mse_mean",
@@ -349,8 +424,20 @@ class ExperimentSyncer:
                             val = self._safe_float(row.get(src_col))
                             if val is not None:
                                 logged_metrics[dst_key] = val
-                    if logged_metrics:
-                        mlflow.log_metrics(logged_metrics)
+
+                    self._log_batch_fields(
+                        run_id=parent_run.info.run_id,
+                        params=params,
+                        metrics=logged_metrics,
+                        tags={
+                            "pipeline_stage": "global_pretraining",
+                            "model_name": model_name,
+                            "mode": mode,
+                            "horizon": str(horizon),
+                            "git_commit": git_commit,
+                            "sync_fingerprint": fingerprint,
+                        },
+                    )
 
                     mlflow.log_artifact(str(summary_csv), artifact_path="reports")
                     if contracts_json.exists():
@@ -370,60 +457,89 @@ class ExperimentSyncer:
                     if reg_id:
                         registered_models.append(reg_id)
 
-                    # Ghi các Nested Child Runs theo từng Random Seed kèm lịch sử từng epoch
+                    # Ghi dữ liệu theo từng Random Seed (chế độ nested runs hoặc gộp gọn trên parent run)
                     if not df_runs.empty and "model" in df_runs.columns:
                         seed_df = df_runs[df_runs["model"].astype(str).str.lower() == model_name]
-                        for _, s_row in seed_df.iterrows():
-                            seed_val = int(s_row["seed"])
-                            child_name = f"{run_name}_seed{seed_val}"
-                            with mlflow.start_run(
-                                experiment_id=exp_id, run_name=child_name, nested=True
-                            ):
-                                mlflow.set_tags(
-                                    {
-                                        "pipeline_stage": "global_pretraining_seed",
-                                        "model_name": model_name,
-                                        "mode": mode,
-                                        "horizon": str(horizon),
-                                        "seed": str(seed_val),
-                                        "git_commit": git_commit,
-                                    }
-                                )
-                                mlflow.log_params(
-                                    {
-                                        "model": model_name,
-                                        "mode": mode,
-                                        "horizon": horizon,
-                                        "seed": seed_val,
-                                        "best_epoch": int(s_row.get("best_epoch", 0)),
-                                    }
-                                )
-                                seed_metrics: Dict[str, float] = {}
-                                for col in (
-                                    "best_dev_loss",
-                                    "train_mse",
-                                    "train_dev_mse",
-                                    "dev_mse",
-                                    "test_mse",
-                                    "test_rmse",
-                                    "test_mae",
-                                    "train_time_sec",
-                                    "peak_vram_mb",
-                                ):
+                        if self.tracker.config.registry.nested_runs:
+                            for _, s_row in seed_df.iterrows():
+                                seed_val = int(s_row["seed"])
+                                child_name = f"{run_name}_seed{seed_val}"
+                                with mlflow.start_run(
+                                    experiment_id=exp_id, run_name=child_name, nested=True
+                                ) as child_run:
+                                    seed_metrics: Dict[str, float] = {}
+                                    for col in (
+                                        "best_dev_loss",
+                                        "train_mse",
+                                        "train_dev_mse",
+                                        "dev_mse",
+                                        "test_mse",
+                                        "test_rmse",
+                                        "test_mae",
+                                        "train_time_sec",
+                                        "peak_vram_mb",
+                                    ):
+                                        if col in seed_df.columns:
+                                            v = self._safe_float(s_row.get(col))
+                                            if v is not None:
+                                                seed_metrics[col] = v
+
+                                    seed_log_csv = (
+                                        self.log_dir
+                                        / f"pretrain_{model_name}_{mode}_H{horizon}_seed{seed_val}.csv"
+                                    )
+                                    epoch_metrics = self._collect_epoch_metrics(seed_log_csv)
+                                    self._log_batch_fields(
+                                        run_id=child_run.info.run_id,
+                                        params={
+                                            "model": model_name,
+                                            "mode": mode,
+                                            "horizon": horizon,
+                                            "seed": seed_val,
+                                            "best_epoch": int(s_row.get("best_epoch", 0)),
+                                        },
+                                        metrics=seed_metrics,
+                                        tags={
+                                            "pipeline_stage": "global_pretraining_seed",
+                                            "model_name": model_name,
+                                            "mode": mode,
+                                            "horizon": str(horizon),
+                                            "seed": str(seed_val),
+                                            "git_commit": git_commit,
+                                        },
+                                        extra_metrics=epoch_metrics,
+                                    )
+                                    if seed_log_csv.exists():
+                                        mlflow.log_artifact(str(seed_log_csv), artifact_path="logs")
+                        else:
+                            compact_seed_metrics: Dict[str, float] = {}
+                            best_seed_val: Optional[int] = None
+                            best_seed_dev = float("inf")
+                            for _, s_row in seed_df.iterrows():
+                                seed_val = int(s_row["seed"])
+                                for col in ("test_mse", "test_mae", "dev_mse"):
                                     if col in seed_df.columns:
                                         v = self._safe_float(s_row.get(col))
                                         if v is not None:
-                                            seed_metrics[col] = v
-                                if seed_metrics:
-                                    mlflow.log_metrics(seed_metrics)
+                                            compact_seed_metrics[f"seed{seed_val}_{col}"] = v
+                                dev_v = self._safe_float(s_row.get("best_dev_loss"))
+                                if dev_v is not None and dev_v < best_seed_dev:
+                                    best_seed_dev = dev_v
+                                    best_seed_val = seed_val
 
-                                seed_log_csv = (
+                            best_epoch_metrics: List[Metric] = []
+                            if best_seed_val is not None:
+                                best_log = (
                                     self.log_dir
-                                    / f"pretrain_{model_name}_{mode}_H{horizon}_seed{seed_val}.csv"
+                                    / f"pretrain_{model_name}_{mode}_H{horizon}_seed{best_seed_val}.csv"
                                 )
-                                self._log_epoch_csv(seed_log_csv)
-                                if seed_log_csv.exists():
-                                    mlflow.log_artifact(str(seed_log_csv), artifact_path="logs")
+                                best_epoch_metrics = self._collect_epoch_metrics(best_log)
+
+                            self._log_batch_fields(
+                                run_id=parent_run.info.run_id,
+                                metrics=compact_seed_metrics,
+                                extra_metrics=best_epoch_metrics,
+                            )
 
                 synced += 1
 
@@ -474,29 +590,8 @@ class ExperimentSyncer:
                     continue
 
                 run_name = f"finetune_{model_name}_{ckpt_source}_{mode}_H{horizon}"
-                with mlflow.start_run(experiment_id=exp_id, run_name=run_name):
-                    mlflow.set_tags(
-                        {
-                            "pipeline_stage": "station_finetuning",
-                            "ckpt_source": ckpt_source,
-                            "model_name": model_name,
-                            "mode": mode,
-                            "horizon": str(horizon),
-                            "git_commit": git_commit,
-                            "sync_fingerprint": fingerprint,
-                        }
-                    )
-                    mlflow.log_params(
-                        {
-                            "model": model_name,
-                            "ckpt_source": ckpt_source,
-                            "mode": mode,
-                            "horizon": horizon,
-                            "freeze_backbone": str(row.get("freeze_backbone", True)),
-                            "stations_improved": str(row.get("stations_improved", "")),
-                        }
-                    )
-
+                print(f"[MLFLOW SYNC] Đang đẩy Finetune: {run_name} (fp={fingerprint})", flush=True)
+                with mlflow.start_run(experiment_id=exp_id, run_name=run_name) as ft_parent:
                     ft_metrics: Dict[str, float] = {}
                     for col in (
                         "mean_before_mse",
@@ -515,8 +610,28 @@ class ExperimentSyncer:
                             val = self._safe_float(row.get(col))
                             if val is not None:
                                 ft_metrics[col] = val
-                    if ft_metrics:
-                        mlflow.log_metrics(ft_metrics)
+
+                    self._log_batch_fields(
+                        run_id=ft_parent.info.run_id,
+                        params={
+                            "model": model_name,
+                            "ckpt_source": ckpt_source,
+                            "mode": mode,
+                            "horizon": horizon,
+                            "freeze_backbone": str(row.get("freeze_backbone", True)),
+                            "stations_improved": str(row.get("stations_improved", "")),
+                        },
+                        metrics=ft_metrics,
+                        tags={
+                            "pipeline_stage": "station_finetuning",
+                            "ckpt_source": ckpt_source,
+                            "model_name": model_name,
+                            "mode": mode,
+                            "horizon": str(horizon),
+                            "git_commit": git_commit,
+                            "sync_fingerprint": fingerprint,
+                        },
+                    )
 
                     mlflow.log_artifact(str(model_csv), artifact_path="reports")
                     if station_csv.exists():
@@ -524,52 +639,70 @@ class ExperimentSyncer:
 
                     if not df_station.empty and "model" in df_station.columns:
                         st_sub = df_station[df_station["model"].astype(str).str.lower() == model_name]
-                        for _, st_row in st_sub.iterrows():
-                            station = str(st_row["station"])
-                            with mlflow.start_run(
-                                experiment_id=exp_id,
-                                run_name=f"{run_name}_{station}",
-                                nested=True,
-                            ):
-                                mlflow.set_tags(
-                                    {
-                                        "pipeline_stage": "station_finetuning_detail",
-                                        "model_name": model_name,
-                                        "station": station,
-                                        "mode": mode,
-                                        "horizon": str(horizon),
-                                    }
-                                )
-                                mlflow.log_params(
-                                    {
-                                        "station": station,
-                                        "best_epoch": int(st_row.get("best_epoch", 0)),
-                                    }
-                                )
-                                st_metrics: Dict[str, float] = {}
-                                for col in (
-                                    "before_mse",
-                                    "after_mse",
-                                    "mse_improvement_pct",
-                                    "before_rmse",
-                                    "after_rmse",
-                                    "rmse_improvement_pct",
-                                    "before_mae",
-                                    "after_mae",
-                                    "mae_improvement_pct",
+                        if self.tracker.config.registry.nested_runs:
+                            for _, st_row in st_sub.iterrows():
+                                station = str(st_row["station"])
+                                with mlflow.start_run(
+                                    experiment_id=exp_id,
+                                    run_name=f"{run_name}_{station}",
+                                    nested=True,
+                                ) as st_run:
+                                    st_metrics: Dict[str, float] = {}
+                                    for col in (
+                                        "before_mse",
+                                        "after_mse",
+                                        "mse_improvement_pct",
+                                        "before_rmse",
+                                        "after_rmse",
+                                        "rmse_improvement_pct",
+                                        "before_mae",
+                                        "after_mae",
+                                        "mae_improvement_pct",
+                                    ):
+                                        if col in st_sub.columns:
+                                            v = self._safe_float(st_row.get(col))
+                                            if v is not None:
+                                                st_metrics[col] = v
+
+                                    st_log = (
+                                        self.log_dir
+                                        / f"finetune_{model_name}_{ckpt_source}_{station}_{mode}_H{horizon}.csv"
+                                    )
+                                    st_epoch_metrics = self._collect_epoch_metrics(st_log)
+                                    self._log_batch_fields(
+                                        run_id=st_run.info.run_id,
+                                        params={
+                                            "station": station,
+                                            "best_epoch": int(st_row.get("best_epoch", 0)),
+                                        },
+                                        metrics=st_metrics,
+                                        tags={
+                                            "pipeline_stage": "station_finetuning_detail",
+                                            "model_name": model_name,
+                                            "station": station,
+                                            "mode": mode,
+                                            "horizon": str(horizon),
+                                        },
+                                        extra_metrics=st_epoch_metrics,
+                                    )
+                        else:
+                            compact_st_metrics: Dict[str, float] = {}
+                            for _, st_row in st_sub.iterrows():
+                                st_key = str(st_row["station"]).strip()
+                                for col, suffix in (
+                                    ("before_mse", "before_mse"),
+                                    ("after_mse", "after_mse"),
+                                    ("mse_improvement_pct", "mse_gain_pct"),
                                 ):
                                     if col in st_sub.columns:
                                         v = self._safe_float(st_row.get(col))
                                         if v is not None:
-                                            st_metrics[col] = v
-                                if st_metrics:
-                                    mlflow.log_metrics(st_metrics)
-
-                                st_log = (
-                                    self.log_dir
-                                    / f"finetune_{model_name}_{ckpt_source}_{station}_{mode}_H{horizon}.csv"
+                                            compact_st_metrics[f"st_{st_key}_{suffix}"] = v
+                            if compact_st_metrics:
+                                self._log_batch_fields(
+                                    run_id=ft_parent.info.run_id,
+                                    metrics=compact_st_metrics,
                                 )
-                                self._log_epoch_csv(st_log)
 
                 synced += 1
 
@@ -606,6 +739,7 @@ class ExperimentSyncer:
         if not force and self._fingerprint_exists(exp_id, fingerprint):
             return {"synced": 0, "skipped": 1}
 
+        print(f"[MLFLOW SYNC] Đang đẩy Ablation & XAI ({len(all_files)} tệp, fp={fingerprint})", flush=True)
         with mlflow.start_run(experiment_id=exp_id, run_name="ablation_and_xai_snapshot"):
             mlflow.set_tags(
                 {
@@ -663,6 +797,7 @@ class ExperimentSyncer:
         force: bool = False,
         only: str = "all",
         summary_out: Optional[Path] = None,
+        horizons: Optional[Sequence[int]] = None,
     ) -> Dict[str, Any]:
         """Điều phối đồng bộ toàn bộ hoặc từng phần thực nghiệm và xuất tệp tóm tắt JSON."""
         uri = self.tracker.configure()
@@ -675,7 +810,7 @@ class ExperimentSyncer:
         }
 
         if only in {"all", "pretrain"}:
-            result["stages"]["pretrain"] = self.sync_pretraining(force=force)
+            result["stages"]["pretrain"] = self.sync_pretraining(force=force, horizons=horizons)
         if only in {"all", "finetune"}:
             result["stages"]["finetune"] = self.sync_finetuning(force=force)
         if only in {"all", "ablation_xai"}:
@@ -705,6 +840,23 @@ def main() -> None:
         help="Chọn nhóm thực nghiệm cần đồng bộ.",
     )
     parser.add_argument(
+        "--horizons",
+        nargs="+",
+        type=int,
+        default=None,
+        help="Chỉ đồng bộ các khung dự báo H chỉ định (VD: --horizons 24 48).",
+    )
+    parser.add_argument(
+        "--nested-runs",
+        action="store_true",
+        help="Tạo nested child runs riêng cho từng seed và từng trạm (chậm hơn trên DagsHub).",
+    )
+    parser.add_argument(
+        "--upload-weights",
+        action="store_true",
+        help="Đính kèm cả file trọng số .pt lên MLflow artifact (mặc định chỉ lưu manifest trỏ DVC + scaler).",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Buộc đẩy lại ngay cả khi sync_fingerprint đã tồn tại trên MLflow.",
@@ -718,11 +870,20 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
+    if args.nested_runs:
+        cfg.registry.nested_runs = True
+    if args.upload_weights:
+        cfg.registry.log_checkpoint_artifact = True
     tracker = DagsHubMLflowTracker(config=cfg, project_root=Path.cwd())
     syncer = ExperimentSyncer(
         tracker=tracker, project_root=Path.cwd(), output_dir=args.output_dir
     )
-    summary = syncer.sync_all(force=args.force, only=args.only, summary_out=args.summary_out)
+    summary = syncer.sync_all(
+        force=args.force,
+        only=args.only,
+        summary_out=args.summary_out,
+        horizons=args.horizons,
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
