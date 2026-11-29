@@ -1,8 +1,8 @@
 {
   "tracking_uri": "https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning.mlflow",
   "is_remote": true,
-  "git_commit": "60e94cbe",
-  "synced_at_utc": "2026-11-29T04:54:17.029898+00:00",
+  "git_commit": "f7a37bc7",
+  "synced_at_utc": "2026-11-29T06:08:08.963965+00:00",
   "stages": {
     "pretrain": {
       "synced": 0,
@@ -14,8 +14,8 @@
       "skipped": 4
     },
     "ablation_xai": {
-      "synced": 0,
-      "skipped": 1
+      "synced": 1,
+      "skipped": 0
     }
   }
 }

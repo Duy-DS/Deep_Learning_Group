@@ -807,31 +807,39 @@ stages:
       hash: md5
       md5: 4fb05fac01feaf5dd0dfa7a17d7e4ee0
       size: 359839
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 17f89b0a09dc2d9d22f88a48bec1e344
+      size: 1807
+    - path: src/mlops/artifact_resolver.py
+      hash: md5
+      md5: a5567a20f52e6afa918b900971607feb
+      size: 17131
     - path: src/xai/shap_explainer.py
       hash: md5
-      md5: 6106f8a2e33996f0073a5a0cc952ffb5
-      size: 23393
+      md5: 6a22327c1543992ccbf00b98fd0fffac
+      size: 25755
     outs:
     - path: outputs/reports/shap_beeswarm_summary.png
       hash: md5
-      md5: dde70702f74fa4e7690f99785d2547e1
-      size: 102142
+      md5: b996ce421ee0e0adab3892862349d768
+      size: 104806
     - path: outputs/reports/shap_domain_groups.png
       hash: md5
-      md5: b060164453a56dae6358f992dc8a031e
-      size: 101333
+      md5: b77cd9ccfba5c109a4548334984b9658
+      size: 100220
     - path: outputs/reports/shap_global_importance.json
       hash: md5
-      md5: fcce4eaf9ae9afc22dbfcacb404f037d
-      size: 1749
+      md5: 4234900373a4ff55d343bd2ccd1cfea8
+      size: 2084
     - path: outputs/reports/shap_global_importance.png
       hash: md5
-      md5: 45fa78fc0d3805467878d9ffb8b42090
-      size: 104646
+      md5: c8906e7094d824685d91f857f59a1149
+      size: 98284
     - path: outputs/reports/shap_temporal_profile.png
       hash: md5
-      md5: 7d5342a5e0c0c4c6c621045b3daced62
-      size: 127575
+      md5: 4f42f40b1a982d2ca2d0ab01126d4731
+      size: 111846
   xai_ig:
     cmd: python -m src.xai.ig_explainer --config configs/default.yaml 
       --num-samples 30 --n-steps 30
@@ -845,31 +853,39 @@ stages:
       hash: md5
       md5: 4fb05fac01feaf5dd0dfa7a17d7e4ee0
       size: 359839
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 17f89b0a09dc2d9d22f88a48bec1e344
+      size: 1807
+    - path: src/mlops/artifact_resolver.py
+      hash: md5
+      md5: a5567a20f52e6afa918b900971607feb
+      size: 17131
     - path: src/xai/ig_explainer.py
       hash: md5
-      md5: f0c51eb353a279d2f76bf955bfba4a75
-      size: 23548
+      md5: 00d0f2b85c55637bd0ff0cafd6ca3895
+      size: 25770
     outs:
     - path: outputs/reports/ig_smog_spike_heatmap.png
       hash: md5
-      md5: 266917c8269861c0b8f0a676e7222525
-      size: 125516
+      md5: 2f8739bf09c097d5adcf2a8561836a0b
+      size: 117319
     - path: outputs/reports/ig_smog_spikes_attribution.json
       hash: md5
-      md5: 350c800ce2c6d7013225ce93754f8b5b
-      size: 1805
+      md5: e7b0508e3b56d71e71fb72d1c56857de
+      size: 2083
     - path: outputs/reports/ig_spike_vs_normal_comparison.png
       hash: md5
-      md5: 60eac2341ab3e5ba05d53fdd8bdd7880
-      size: 94555
+      md5: f4e946227ae799799416d8dfaf180258
+      size: 89861
     - path: outputs/reports/ig_temporal_attribution_curve.png
       hash: md5
-      md5: 2ad0d55fcd4439cccf1a74c9acfaa314
-      size: 103929
+      md5: 4a71515a1a522d922edd0b51260dc2e3
+      size: 94430
     - path: outputs/reports/ig_wind_directions_breakdown.png
       hash: md5
-      md5: 15ad4070d91a2000d13bdfc528193f82
-      size: 108988
+      md5: fdde3678f7d261868a4c7c97f1d1d89d
+      size: 115396
   mlops_sync:
     cmd: python -m src.mlops.sync_experiments --config configs/default.yaml
     deps:
@@ -887,12 +903,12 @@ stages:
       size: 2885
     - path: outputs/reports/ig_smog_spikes_attribution.json
       hash: md5
-      md5: 350c800ce2c6d7013225ce93754f8b5b
-      size: 1805
+      md5: e7b0508e3b56d71e71fb72d1c56857de
+      size: 2083
     - path: outputs/reports/shap_global_importance.json
       hash: md5
-      md5: fcce4eaf9ae9afc22dbfcacb404f037d
-      size: 1749
+      md5: 4234900373a4ff55d343bd2ccd1cfea8
+      size: 2084
     - path: src/mlops/config.py
       hash: md5
       md5: 670f048637b17460256dda39defedf20
@@ -930,5 +946,38 @@ stages:
     outs:
     - path: outputs/reports/mlops_sync_summary.json
       hash: md5
-      md5: 3182db475cf1ec137a0364ca74775db8
+      md5: c077cb6e2627ea4e2c468ee6d7ad6658
       size: 465
+  promote_champion:
+    cmd: python -m src.mlops.promoter --config configs/default.yaml
+    deps:
+    - path: outputs/ablation/ablation_contracts.json
+      hash: md5
+      md5: fdcf2fcb3122707fd30fbd7bc585311a
+      size: 10134
+    - path: outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      hash: md5
+      md5: 44a36e3fb1707c5566f8b96b49011a2f
+      size: 1755
+    - path: outputs/reports/mlops_sync_summary.json
+      hash: md5
+      md5: c077cb6e2627ea4e2c468ee6d7ad6658
+      size: 465
+    - path: src/mlops/promoter.py
+      hash: md5
+      md5: 3cd06272faf45f5f96a29630d4f896d9
+      size: 11305
+    params:
+      configs/default.yaml:
+        mlops.registry:
+          enabled: true
+          model_prefix: BPM25
+          default_alias: candidate
+          champion_alias: champion
+          log_checkpoint_artifact: false
+          nested_runs: false
+    outs:
+    - path: outputs/reports/champion_registry.json
+      hash: md5
+      md5: be09ac1f14c555919bdc05fad478f3fc
+      size: 3121

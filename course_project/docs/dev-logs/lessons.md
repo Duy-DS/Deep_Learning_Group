@@ -22,7 +22,7 @@ Tài liệu tự động tích lũy các lỗi phát sinh trong codebase/quy tr�
 ## 4. Tích hợp DagsHub DVC + MLflow thực tế trên Windows (2026-11-29)
 - **Lỗi `FileNotFoundError` khi gọi `dvc` từ `.venv\Scripts\python.exe` chưa kích hoạt `PATH`:**
   - *Nguyên nhân:* `shutil.which("dvc")` trả về `None` nếu terminal chưa `activate` môi trường ảo.
-  - *Cách khắc phục:* Thêm hàm `resolve_dvc_executable()` trong `src/mlops/dvc_setup.py` ưu tiên tìm `dvc.exe` nằm cùng thư mục với `sys.executable` trước khi rơi về `PATH`, áp dụng chung cho `scripts/setup_dagshub_dvc.py` và `ArtifactResolver`.
+  - *Cách khắc phục:* Thêm hàm `resolve_dvc_executable()` trong `src/mlops/dvc_setup.py` ưu tiên tìm `dvc.exe` nằm cùng thư mục với `sys.executable` trước khi rơi về `PATH`, áp dụng chung cho `scripts/setup_dagshub_dvc.py`, `ArtifactResolver` và `DagsHubPipelinePublisher`.
 - **Lỗi `'ascii' codec can't encode` khi cấu hình DVC endpoint DagsHub:**
   - *Nguyên nhân:* Điền tên hiển thị tiếng Việt có dấu (`Chí Vỹ Trần`) vào `DAGSHUB_OWNER` thay vì username URL trên thanh địa chỉ (`tranchivy2005official`).
   - *Cách khắc phục:* Luôn lấy đúng slug `https://dagshub.com/<DAGSHUB_OWNER>/<DAGSHUB_REPO>`.
@@ -31,12 +31,24 @@ Tài liệu tự động tích lũy các lỗi phát sinh trong codebase/quy tr�
   - *Cách khắc phục:*
     1. Bọc bắt an toàn `RESOURCE_ALREADY_EXISTS` và đặt `await_creation_for=0` khi gọi `create_model_version()`.
     2. Chuyển mặc định `ExperimentSyncer` sang chế độ gọn (`nested_runs: false`, `log_checkpoint_artifact: false`) kết hợp gộp `params + metrics + tags + epoch curves` bằng `client.log_batch()`: giảm từ **140 runs xuống 27 runs** (chỉ đính kèm `bundle_manifest.json` trỏ đúng bản DVC S3 + `scaler.joblib` 2 KB), rút ngắn thời gian đồng bộ xuống vài phút mà vẫn giữ đủ 100% số liệu 3 seeds, đường cong loss theo epoch và chi tiết 12 trạm.
+- **Tab `Files` trên DagsHub trông trống sau `dvc push`:**
+  - *Nguyên nhân:* `dvc push` chỉ đẩy blob dữ liệu lên S3 bucket; giao diện web DagsHub chỉ hiển thị cây thư mục DVC khi các tệp con trỏ `.dvc` / `dvc.yaml` / `dvc.lock` được push lên Git repo của DagsHub.
+  - *Cách khắc phục:* Đóng gói vào `DagsHubPipelinePublisher` (`scripts/sync_dagshub.py`) dùng `git commit-tree HEAD:course_project` đẩy riêng cây thư mục sạch `course_project/` (không dính thư mục bài tập khác trong monorepo và không dính lịch sử nặng) lên nhánh `main` và nhánh hiện tại trên DagsHub.
+- **Cảnh báo `RuntimeWarning` của `runpy` khi gọi `python -m src.mlops.<module>`:**
+  - *Nguyên nhân:* `src/mlops/__init__.py` import nóng toàn bộ submodule trước khi `runpy` thực thi module đích.
+  - *Cách khắc phục:* Chuyển `src/mlops/__init__.py` sang lazy `__getattr__` exports.
+
+## 5. Sửa lỗi truyền dữ liệu chưa scale & thiếu wrapper trong WP04 XAI (2026-11-29 — ĐÃ KHẮC PHỤC)
+- **Triệu chứng cũ:** `data/preprocess/test.csv` lưu thang đo gốc (µg/m³) nhưng `shap_explainer.py` và `ig_explainer.py` đưa thẳng vào mô hình đã train trên Z-score → khiến IG `mean_convergence_delta` vọt lên **`25.698`** (vì điểm mốc `zeros_like` tương ứng chân không `0 hPa, 0°C, 0 µg/m³` thay vì Z=0). Đồng thời `stride=24/48` cố định khung giờ khiến `hour_sin/cos` có `SHAP = 0.0`, và hàm nạp thủ công không bọc `RevINModelWrapper` cho `LSTM`/`Informer`.
+- **Cách khắc phục đã kiểm chứng:**
+  1. Chuyển `load_model_and_checkpoint()` trong cả 2 file XAI sang gọi `ArtifactResolver.load_from_checkpoint_path()` (hỗ trợ cả 4 kiến trúc có bọc `RevIN`/`ResidualAnchor` + tự động tìm `scaler_12stations_{mode}.joblib`).
+  2. Trong `ig_explainer.py`, lưu cột mục tiêu gốc tạm thời `__raw_target_pm25__` để lọc `spikes (> 150 µg/m³)` và `normal (<= 75 µg/m³)` trên thang đo gốc, nhưng đưa tensor `X` đã chuẩn hóa Z-score vào mô hình → `mean_convergence_delta` trên `test.csv` thật giảm **129×** từ `25.698` xuống **`0.198995`**.
+  3. Đổi mặc định `bg_stride=47`, `eval_stride=17` (nguyên tố cùng nhau với 24h) trong `shap_explainer.py` và thêm cờ `--champion` cho cả 2 script.
+- **Lưu ý Docker trên Windows:** Khi build Docker từ kho Git checkout trên Windows, `scripts/docker_entrypoint.sh` có thể mang ký tự xuống dòng CRLF (`\r\n`) gây lỗi `no such file or directory` trong container Linux → đã xử lý trực tiếp bằng `sed -i 's/\r$//'` trong `Dockerfile`.
 
 ---
 
-## 5. Các lỗi tồn đọng đã phát hiện khi rà soát codebase cũ (Cần xử lý ở phiên sau)
-1. **WP04 XAI truyền dữ liệu chưa scale vào model train trên Z-score:** `data/preprocess/test.csv` lưu giá trị gốc (µg/m³) nhưng `shap_explainer.py`, `ig_explainer.py` và `02_xai_analysis.ipynb` đưa thẳng vào `PatchTST` mà không transform bằng `scaler_12stations_multivariate.joblib` → khiến `mean_convergence_delta` của IG vọt lên `25.698`. Ngoài ra `stride=24/48` trong `shap_explainer.py` làm `hour_sin/cos` có `SHAP = 0.0`, và `load_model_and_checkpoint()` chưa bọc `RevINModelWrapper` cho `LSTM`/`Informer`.
-   - *Hướng xử lý đã chuẩn bị:* Dùng `ArtifactResolver.load_model_bundle()` trong `src/mlops/artifact_resolver.py` (tự động nạp đúng wrapper + kiểm định chặt `scaler.n_features_in_ == ckpt.in_features`).
-2. **PatchTST RevIN trên 31 đặc trưng:** `PatchTST` áp `RevIN` nội bộ (`eps=1e-5`, không có `clamp(min=0.1)`) lên toàn bộ 31 kênh kể cả `month_sin/cos` gần như hằng số trong 96h và 16 cột `wd_*` thưa → khuếch đại nhiễu và kéo giảm hiệu năng so với bản `D=15` cũ.
-3. **Lệch `ddof` độ lệch chuẩn:** `utils_metrics.py` dùng `ddof=0` trong `ExperimentMetricsContract`, còn `training_loop.py` dùng `ddof=1` trong CSV/Markdown summary.
-4. **Lệch số cột giữa các file scaler:** `data/preprocess/standard_scaler.pkl` và `models/scaler.pkl` fit 30 cột (bỏ `pm2.5`), trong khi `outputs/checkpoints/global/scaler_12stations_multivariate.joblib` fit đủ 31 cột. Luôn ưu tiên `scaler_12stations_{mode}.joblib` đi kèm checkpoint!
+## 6. Các lỗi tồn đọng thuộc phạm vi WP03 (Để nhánh huấn luyện của đồng đội xử lý, tránh xung đột merge)
+1. **PatchTST RevIN trên 31 đặc trưng:** `PatchTST` áp `RevIN` nội bộ (`eps=1e-5`, không có `clamp(min=0.1)`) lên toàn bộ 31 kênh kể cả `month_sin/cos` gần như hằng số trong 96h và 16 cột `wd_*` thưa → khuếch đại nhiễu và kéo giảm hiệu năng so với bản `D=15` cũ.
+2. **Lệch `ddof` độ lệch chuẩn:** `utils_metrics.py` dùng `ddof=0` trong `ExperimentMetricsContract`, còn `training_loop.py` dùng `ddof=1` trong CSV/Markdown summary.
+3. **Lệch số cột giữa các file scaler cũ:** `data/preprocess/standard_scaler.pkl` và `models/scaler.pkl` fit 30 cột (bỏ `pm2.5`), trong khi `outputs/checkpoints/global/scaler_12stations_multivariate.joblib` fit đủ 31 cột. Luôn dùng `ArtifactResolver` để bắt buộc khớp `scaler.n_features_in_ == ckpt.in_features`.
