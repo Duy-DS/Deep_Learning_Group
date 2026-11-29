@@ -17,7 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.mlops.config import MLOpsConfig
-from src.mlops.dvc_setup import DagsHubDVCConfigurator
+from src.mlops.dvc_setup import DagsHubDVCConfigurator, resolve_dvc_executable
 
 
 def main() -> None:
@@ -35,7 +35,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
-    dvc_bin = shutil.which("dvc") or "dvc"
+    dvc_bin = resolve_dvc_executable()
     configurator = DagsHubDVCConfigurator(config=cfg, project_root=PROJECT_ROOT)
     configurator.apply(dry_run=args.dry_run, dvc_bin=dvc_bin)
 

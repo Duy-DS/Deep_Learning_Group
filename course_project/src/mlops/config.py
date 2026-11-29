@@ -52,8 +52,12 @@ class MLOpsRegistryConfig(BaseModel):
         description="Nhãn alias dành cho mô hình đạt hiệu năng tốt nhất.",
     )
     log_checkpoint_artifact: bool = Field(
-        default=True,
-        description="Đính kèm trọn bộ (checkpoint .pt + scaler .joblib + manifest) lên MLflow.",
+        default=False,
+        description="Đính kèm cả file trọng số .pt vào artifact MLflow (False = lưu manifest trỏ DVC + scaler.joblib cho nhẹ).",
+    )
+    nested_runs: bool = Field(
+        default=False,
+        description="Tạo nested child runs riêng cho từng seed/trạm (mặc định False để tối ưu tốc độ trên DagsHub).",
     )
 
 

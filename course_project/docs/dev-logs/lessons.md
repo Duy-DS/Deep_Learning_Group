@@ -19,7 +19,22 @@ Tài liệu tự động tích lũy các lỗi phát sinh trong codebase/quy tr�
 - **Triệu chứng:** `training_loop.py` (H=24) và `run_ablation.py` (H=48/96/192/univariate) cùng ghi tệp vào thư mục `outputs/checkpoints/global/`. Nếu cả 2 stage cùng khai báo `outs: [outputs/checkpoints/global]`, DVC sẽ báo lỗi overlapping outputs.
 - **Cách khắc phục:** Khai báo **file-level outputs** tách bạch cho `pretrain_h24` (17 tệp H=24 multivariate + scaler) và `ablation` (73 tệp còn lại), còn `finetune_h24` sở hữu riêng thư mục `outputs/checkpoints/stations`. Các báo cáo Markdown/JSON/PNG nhẹ giữ `cache: false` để GitHub/DagsHub diff và render ảnh trong `docs/reports/` không bị gãy link.
 
-## 4. Các lỗi tồn đọng đã phát hiện khi rà soát codebase cũ (Cần xử lý ở phiên sau)
+## 4. Tích hợp DagsHub DVC + MLflow thực tế trên Windows (2026-11-29)
+- **Lỗi `FileNotFoundError` khi gọi `dvc` từ `.venv\Scripts\python.exe` chưa kích hoạt `PATH`:**
+  - *Nguyên nhân:* `shutil.which("dvc")` trả về `None` nếu terminal chưa `activate` môi trường ảo.
+  - *Cách khắc phục:* Thêm hàm `resolve_dvc_executable()` trong `src/mlops/dvc_setup.py` ưu tiên tìm `dvc.exe` nằm cùng thư mục với `sys.executable` trước khi rơi về `PATH`, áp dụng chung cho `scripts/setup_dagshub_dvc.py` và `ArtifactResolver`.
+- **Lỗi `'ascii' codec can't encode` khi cấu hình DVC endpoint DagsHub:**
+  - *Nguyên nhân:* Điền tên hiển thị tiếng Việt có dấu (`Chí Vỹ Trần`) vào `DAGSHUB_OWNER` thay vì username URL trên thanh địa chỉ (`tranchivy2005official`).
+  - *Cách khắc phục:* Luôn lấy đúng slug `https://dagshub.com/<DAGSHUB_OWNER>/<DAGSHUB_REPO>`.
+- **Hành vi `RESOURCE_ALREADY_EXISTS` & tốc độ trên server MLflow miễn phí của DagsHub:**
+  - *Triệu chứng:* (1) `get_registered_model()` trả `RESOURCE_DOES_NOT_EXIST` nhưng ngay sau đó `create_registered_model()` lại trả `RESOURCE_ALREADY_EXISTS`; (2) mỗi MLflow run riêng lẻ tốn ~15–20 giây trên DagsHub free tier nên 140 nested runs + upload lặp 22 file `.pt` 7 MB mất ~35–40 phút.
+  - *Cách khắc phục:*
+    1. Bọc bắt an toàn `RESOURCE_ALREADY_EXISTS` và đặt `await_creation_for=0` khi gọi `create_model_version()`.
+    2. Chuyển mặc định `ExperimentSyncer` sang chế độ gọn (`nested_runs: false`, `log_checkpoint_artifact: false`) kết hợp gộp `params + metrics + tags + epoch curves` bằng `client.log_batch()`: giảm từ **140 runs xuống 27 runs** (chỉ đính kèm `bundle_manifest.json` trỏ đúng bản DVC S3 + `scaler.joblib` 2 KB), rút ngắn thời gian đồng bộ xuống vài phút mà vẫn giữ đủ 100% số liệu 3 seeds, đường cong loss theo epoch và chi tiết 12 trạm.
+
+---
+
+## 5. Các lỗi tồn đọng đã phát hiện khi rà soát codebase cũ (Cần xử lý ở phiên sau)
 1. **WP04 XAI truyền dữ liệu chưa scale vào model train trên Z-score:** `data/preprocess/test.csv` lưu giá trị gốc (µg/m³) nhưng `shap_explainer.py`, `ig_explainer.py` và `02_xai_analysis.ipynb` đưa thẳng vào `PatchTST` mà không transform bằng `scaler_12stations_multivariate.joblib` → khiến `mean_convergence_delta` của IG vọt lên `25.698`. Ngoài ra `stride=24/48` trong `shap_explainer.py` làm `hour_sin/cos` có `SHAP = 0.0`, và `load_model_and_checkpoint()` chưa bọc `RevINModelWrapper` cho `LSTM`/`Informer`.
    - *Hướng xử lý đã chuẩn bị:* Dùng `ArtifactResolver.load_model_bundle()` trong `src/mlops/artifact_resolver.py` (tự động nạp đúng wrapper + kiểm định chặt `scaler.n_features_in_ == ckpt.in_features`).
 2. **PatchTST RevIN trên 31 đặc trưng:** `PatchTST` áp `RevIN` nội bộ (`eps=1e-5`, không có `clamp(min=0.1)`) lên toàn bộ 31 kênh kể cả `month_sin/cos` gần như hằng số trong 96h và 16 cột `wd_*` thưa → khuếch đại nhiễu và kéo giảm hiệu năng so với bản `D=15` cũ.

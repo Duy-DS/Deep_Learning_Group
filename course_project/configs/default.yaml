@@ -196,4 +196,5 @@ mlops:
     model_prefix: "BPM25"
     default_alias: "candidate"
     champion_alias: "champion"
-    log_checkpoint_artifact: true      # Đính kèm gói đồng bộ (checkpoint .pt + scaler .joblib + manifest)
+    log_checkpoint_artifact: false     # Trọng số .pt đã lưu trên DVC S3; MLflow lưu manifest + scaler (bật true hoặc --upload-weights nếu muốn kèm .pt)
+    nested_runs: false                 # Mặc định gọn 1 run/mô hình cho DagsHub (bật true hoặc --nested-runs để tách run con từng seed/trạm)

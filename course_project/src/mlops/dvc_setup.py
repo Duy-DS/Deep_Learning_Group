@@ -6,11 +6,24 @@ và thông tin xác thực bí mật (lưu tại `.dvc/config.local`, luôn bị
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from src.mlops.config import MLOpsConfig
+
+
+def resolve_dvc_executable() -> str:
+    """Tìm đường dẫn tệp thực thi `dvc` ưu tiên cùng thư mục `sys.executable` (venv)."""
+    exe_name = "dvc.exe" if os.name == "nt" else "dvc"
+    sibling = Path(sys.executable).resolve().parent / exe_name
+    if sibling.exists():
+        return str(sibling)
+    found = shutil.which("dvc")
+    return found or "dvc"
 
 
 class DagsHubDVCConfigurator:
@@ -83,17 +96,18 @@ class DagsHubDVCConfigurator:
         masked = ["***" if (token and part == token) else part for part in cmd]
         return " ".join(masked)
 
-    def apply(self, dry_run: bool = False, dvc_bin: str = "dvc") -> List[List[str]]:
+    def apply(self, dry_run: bool = False, dvc_bin: Optional[str] = None) -> List[List[str]]:
         """Thực thi các lệnh cấu hình DVC remote trong thư mục `course_project`.
 
         Tham số:
             dry_run: Nếu True, chỉ in các lệnh đã ẩn bí mật mà không thay đổi `.dvc/`.
-            dvc_bin: Đường dẫn tới tệp thực thi `dvc`.
+            dvc_bin: Đường dẫn tới tệp thực thi `dvc` (mặc định tự tìm trong venv/PATH).
 
         Trả về:
             Danh sách lệnh đã được sinh/thực thi.
         """
-        commands = self.build_remote_commands(dvc_bin=dvc_bin)
+        resolved_bin = dvc_bin or resolve_dvc_executable()
+        commands = self.build_remote_commands(dvc_bin=resolved_bin)
         for cmd in commands:
             print(f"[DVC SETUP] {'(DRY-RUN) ' if dry_run else ''}{self._mask_command(cmd)}")
             if not dry_run:
