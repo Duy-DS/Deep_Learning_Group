@@ -299,6 +299,10 @@ python training_loop.py --config configs/default.yaml --model patchtst --horizon
 # Bước 3: Chạy tự động toàn bộ thực nghiệm qua 3 Random Seeds và xuất bảng (mean ± std)
 bash scripts/train.sh
 bash scripts/ablation.sh
+
+# Bước 4 (MLOps): Khôi phục & xuất mlflow_runs_export.csv từ gói backup .zip (Colab / Kaggle)
+python scripts/restore_backup.py --zip-path outputs/dl_pm25_bj_backup_261128_1537.zip
+# Thêm --merge-to-outputs nếu muốn đồng bộ logs/, ablation/, reports/, checkpoints/ vào outputs/
 ```
 
 ### 5.3. Khởi chạy Giao diện Web Demo (Streamlit Dashboard)
