@@ -163,14 +163,74 @@ class MLflowLogExporter:
         5: "KILLED",
     }
 
-    def __init__(self, mlruns_dir: str | Path = "mlruns") -> None:
+    def __init__(self, mlruns_dir: Optional[str | Path] = None) -> None:
         """
-        Khởi tạo bộ xuất log MLflow từ thư mục file-store `mlruns/`.
+        Khởi tạo bộ xuất log MLflow với cơ chế tự động dò tìm `MLFLOW_TRACKING_URI`
+        và các thư mục dự phòng phổ biến (local, Colab, Kaggle, thư mục giải nén).
 
         Tham số:
-            mlruns_dir (str | Path): Đường dẫn thư mục gốc chứa các experiment MLflow.
+            mlruns_dir (Optional[str | Path]): Đường dẫn thư mục gốc hoặc SQLite URI chứa MLflow runs.
         """
-        self.mlruns_dir = Path(mlruns_dir)
+        self._explicit_dir = mlruns_dir is not None
+        self.mlruns_dir = self._resolve_mlruns_dir(mlruns_dir)
+
+    @staticmethod
+    def _normalize_tracking_uri(uri: str) -> Path:
+        """Chuẩn hóa `MLFLOW_TRACKING_URI` (hỗ trợ `file://`, `file:///`, `sqlite:///`) sang `Path`."""
+        cleaned = uri.strip()
+        if cleaned.startswith("sqlite:///"):
+            cleaned = cleaned[len("sqlite:///") :]
+        elif cleaned.startswith("file:///"):
+            tail = cleaned[len("file:///") :]
+            # Trên Windows dạng file:///F:/path -> giữ F:/path; trên POSIX giữ /path
+            cleaned = tail if (len(tail) >= 2 and tail[1] == ":") else f"/{tail}"
+        elif cleaned.startswith("file://"):
+            cleaned = cleaned[len("file://") :]
+        elif cleaned.startswith("file:"):
+            cleaned = cleaned[len("file:") :]
+        return Path(cleaned)
+
+    def _has_mlflow_runs(self, candidate: Path) -> bool:
+        """Kiểm tra ứng viên có chứa ít nhất 1 run MLflow hợp lệ (file-store hoặc SQLite) không."""
+        if not candidate.exists():
+            return False
+        if candidate.is_file() and candidate.suffix == ".db":
+            return True
+        if (candidate / "mlflow.db").exists():
+            return True
+        for meta_path in candidate.glob("*/*/meta.yaml"):
+            if not meta_path.parent.name.startswith(".") and not meta_path.parent.parent.name.startswith("."):
+                return True
+        return False
+
+    def _resolve_mlruns_dir(self, mlruns_dir: Optional[str | Path]) -> Path:
+        """Tự động dò tìm thư mục `mlruns` hoặc `mlflow.db` có dữ liệu thực tế."""
+        load_env_file()
+        candidates: List[Path] = []
+        if mlruns_dir is not None:
+            candidates.append(self._normalize_tracking_uri(str(mlruns_dir)))
+
+        env_uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+        if env_uri:
+            candidates.append(self._normalize_tracking_uri(env_uri))
+
+        candidates.extend(
+            [
+                Path("mlruns"),
+                Path("course_project/mlruns"),
+                Path("/kaggle/working/course_project/mlruns"),
+                Path("/kaggle/working/mlruns"),
+            ]
+        )
+        outputs_root = Path("outputs")
+        if outputs_root.exists():
+            for extracted in sorted(outputs_root.glob("extracted_backup_*"), reverse=True):
+                candidates.append(extracted / "mlruns")
+
+        for cand in candidates:
+            if self._has_mlflow_runs(cand):
+                return cand
+        return candidates[0] if candidates else Path("mlruns")
 
     @staticmethod
     def _format_timestamp_ms(ts_ms: Any) -> str:
@@ -223,9 +283,76 @@ class MLflowLogExporter:
                 result[f"{prefix}{item.name}"] = content
         return result
 
+    def _collect_from_sqlite(self, db_path: Path) -> pd.DataFrame:
+        """Đọc nhật ký runs từ cơ sở dữ liệu SQLite `mlflow.db` sang DataFrame chuẩn `Raw_MLflow_Logs`."""
+        import sqlite3
+
+        conn = sqlite3.connect(str(db_path))
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT run_uuid, name, status, start_time, end_time FROM runs "
+                "WHERE lifecycle_stage != 'deleted' ORDER BY start_time ASC"
+            )
+            run_rows = cur.fetchall()
+            if not run_rows:
+                return pd.DataFrame(columns=self.BASE_COLUMNS)
+
+            params_map: Dict[str, Dict[str, Any]] = {}
+            for run_uuid, key, val in cur.execute("SELECT run_uuid, key, value FROM params"):
+                params_map.setdefault(run_uuid, {})[f"params.{key}"] = val
+
+            metrics_map: Dict[str, Dict[str, Any]] = {}
+            try:
+                metric_rows = cur.execute("SELECT run_uuid, key, value FROM latest_metrics")
+            except sqlite3.OperationalError:
+                metric_rows = cur.execute("SELECT run_uuid, key, value FROM metrics")
+            for run_uuid, key, val in metric_rows:
+                metrics_map.setdefault(run_uuid, {})[f"metrics.{key}"] = val
+
+            tags_map: Dict[str, Dict[str, Any]] = {}
+            for run_uuid, key, val in cur.execute("SELECT run_uuid, key, value FROM tags"):
+                tags_map.setdefault(run_uuid, {})[f"tags.{key}"] = val
+        finally:
+            conn.close()
+
+        rows: List[Dict[str, Any]] = []
+        param_cols: set[str] = set()
+        metric_cols: set[str] = set()
+        tag_cols: set[str] = set()
+        for run_uuid, name, status, start_ms, end_ms in run_rows:
+            p_dict = params_map.get(run_uuid, {})
+            m_dict = metrics_map.get(run_uuid, {})
+            t_dict = tags_map.get(run_uuid, {})
+            param_cols.update(p_dict.keys())
+            metric_cols.update(m_dict.keys())
+            tag_cols.update(t_dict.keys())
+            row: Dict[str, Any] = {
+                "Start Time": self._format_timestamp_ms(start_ms),
+                "Duration": self._format_duration(start_ms, end_ms),
+                "Run ID": str(run_uuid),
+                "Name": str(name or t_dict.get("tags.mlflow.runName", "")),
+                "Source Name": str(t_dict.get("tags.mlflow.source.name", "")),
+                "Status": str(status),
+            }
+            row.update(p_dict)
+            row.update(m_dict)
+            row.update(t_dict)
+            rows.append(row)
+
+        ordered_cols = (
+            self.BASE_COLUMNS + sorted(param_cols) + sorted(metric_cols) + sorted(tag_cols)
+        )
+        df = pd.DataFrame(rows)
+        for col in ordered_cols:
+            if col not in df.columns:
+                df[col] = ""
+        return df[ordered_cols]
+
     def collect_runs(self) -> pd.DataFrame:
         """
-        Quét đệ quy thư mục `mlruns/` để tổng hợp tất cả run thành DataFrame chuẩn `Raw_MLflow_Logs`.
+        Quét đệ quy thư mục `mlruns/` (hoặc SQLite `mlflow.db`) để tổng hợp tất cả run
+        thành DataFrame chuẩn `Raw_MLflow_Logs`.
 
         Trả về:
             pd.DataFrame: Bảng dữ liệu gồm `Start Time`, `Duration`, `Run ID`, `Name`,
@@ -233,6 +360,10 @@ class MLflowLogExporter:
         """
         if not self.mlruns_dir.exists():
             return pd.DataFrame(columns=self.BASE_COLUMNS)
+        if self.mlruns_dir.is_file() and self.mlruns_dir.suffix == ".db":
+            return self._collect_from_sqlite(self.mlruns_dir)
+        if (self.mlruns_dir / "mlflow.db").exists() and not list(self.mlruns_dir.glob("*/*/meta.yaml")):
+            return self._collect_from_sqlite(self.mlruns_dir / "mlflow.db")
 
         rows: List[Dict[str, Any]] = []
         param_cols: set[str] = set()
@@ -322,7 +453,7 @@ class ExperimentBackupManager:
     def __init__(
         self,
         project_root: str | Path = ".",
-        mlruns_dir: str | Path = "mlruns",
+        mlruns_dir: Optional[str | Path] = None,
         output_dir: str | Path = "outputs",
         backup_dir: str | Path = "backups",
         gdrive_folder_id: Optional[str] = None,
@@ -332,14 +463,18 @@ class ExperimentBackupManager:
 
         Tham số:
             project_root (str | Path): Thư mục gốc dự án (`course_project/`).
-            mlruns_dir (str | Path): Thư mục lưu trữ MLflow runs.
+            mlruns_dir (Optional[str | Path]): Thư mục lưu trữ MLflow runs (None = tự động dò).
             output_dir (str | Path): Thư mục đầu ra thực nghiệm (`outputs/`).
             backup_dir (str | Path): Thư mục chứa gói nén `.zip` đầu ra.
             gdrive_folder_id (Optional[str]): Folder ID Google Drive đích (mặc định đọc từ `.env`).
         """
         self.project_root = Path(project_root).resolve()
         load_env_file(self.project_root / ".env")
-        self.mlruns_dir = self._resolve_path(mlruns_dir)
+        self.mlruns_dir = (
+            self._resolve_path(mlruns_dir)
+            if mlruns_dir is not None
+            else MLflowLogExporter(None).mlruns_dir
+        )
         self.output_dir = self._resolve_path(output_dir)
         self.backup_dir = self._resolve_path(backup_dir)
         self.gdrive_folder_id = gdrive_folder_id or os.environ.get(
@@ -520,7 +655,12 @@ def parse_args() -> argparse.Namespace:
         description="Xuất mlflow_runs_export.csv và đóng gói backup thực nghiệm DL-PM25-BJ."
     )
     parser.add_argument("--project-root", type=Path, default=Path("."))
-    parser.add_argument("--mlruns-dir", type=Path, default=Path("mlruns"))
+    parser.add_argument(
+        "--mlruns-dir",
+        type=Path,
+        default=None,
+        help="Thư mục MLflow runs (mặc định tự động dò từ MLFLOW_TRACKING_URI và các vị trí dự phòng).",
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("outputs"))
     parser.add_argument("--backup-dir", type=Path, default=Path("backups"))
     parser.add_argument(
