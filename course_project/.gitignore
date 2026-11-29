@@ -38,7 +38,7 @@ data/preprocess/*
 data/preprocess_test/
 
 # Giữ khung thư mục đầu ra & MLflow bằng .gitkeep
-outputs/*
+#outputs/*
 !outputs/.gitkeep
 !outputs/checkpoints/
 outputs/checkpoints/*
