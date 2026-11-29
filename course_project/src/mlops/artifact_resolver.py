@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 import joblib
+import pandas as pd
 import torch
 import torch.nn as nn
 from sklearn.preprocessing import StandardScaler
@@ -292,4 +293,127 @@ class ArtifactResolver:
             checkpoint_path=ckpt_path,
             scaler_path=scaler_path if (scaler_path and scaler_path.exists()) else None,
             source=source,
+        )
+
+    def load_from_checkpoint_path(
+        self,
+        checkpoint_path: Path | str,
+        device: str = "cpu",
+        require_scaler: bool = False,
+    ) -> ModelBundle:
+        """Nạp trực tiếp từ một đường dẫn tệp `.pt` bất kỳ kèm tự động dò `StandardScaler` khớp.
+
+        Hỗ trợ đầy đủ cả kiến trúc có `RevINModelWrapper` (`LSTM`, `Informer`) lẫn
+        `ResidualAnchorWrapper` (`PatchTST`, `DLinear`), thay thế hàm nạp thủ công ở WP04 XAI.
+        """
+        ckpt_path = Path(checkpoint_path)
+        if not ckpt_path.is_absolute():
+            rel_candidate = (self.project_root / ckpt_path).resolve()
+            if rel_candidate.exists():
+                ckpt_path = rel_candidate
+
+        if not ckpt_path.exists():
+            if not self._dvc_pull_fn(ckpt_path) or not ckpt_path.exists():
+                raise FileNotFoundError(f"Không tìm thấy checkpoint tại: {ckpt_path}")
+
+        torch_device = torch.device(device)
+        raw_obj = torch.load(ckpt_path, map_location=torch_device, weights_only=True)
+        if isinstance(raw_obj, dict) and "model_state_dict" in raw_obj:
+            state_dict = raw_obj["model_state_dict"]
+            meta = {k: v for k, v in raw_obj.items() if k != "model_state_dict"}
+            use_wrappers = bool(meta.get("use_wrappers", True))
+        else:
+            state_dict = raw_obj
+            meta = {}
+            use_wrappers = any(
+                k.startswith(("model.", "backbone.", "res_scale", "station_bias"))
+                for k in state_dict.keys()
+            )
+
+        model_name = str(meta.get("model_name", "patchtst")).strip().lower()
+        mode = str(meta.get("mode", "multivariate")).strip().lower()
+        lookback = int(meta.get("lookback", 96))
+        horizon = int(meta.get("horizon", 24))
+        in_features = int(meta.get("in_features", 1 if mode == "univariate" else 31))
+        dropout = float(meta.get("dropout", 0.4))
+        feature_cols = list(meta.get("feature_cols", []))
+
+        model = build_model(
+            model_name=model_name,
+            lookback=lookback,
+            horizon=horizon,
+            in_features=in_features,
+            device=torch_device,
+            dropout=dropout,
+            use_wrappers=use_wrappers,
+        )
+        model.load_state_dict(state_dict)
+        model.eval()
+
+        # Tự động dò tệp scaler đồng hành theo mode (cùng thư mục checkpoint hoặc outputs/checkpoints/global)
+        default_scaler = self._resolve_scaler_path(mode=mode)
+        scaler_candidates = [
+            ckpt_path.parent / f"scaler_12stations_{mode}.joblib",
+            ckpt_path.parent.parent / "global" / f"scaler_12stations_{mode}.joblib",
+            default_scaler,
+        ]
+        scaler_path: Optional[Path] = next((p for p in scaler_candidates if p.exists()), None)
+        if scaler_path is None and self._dvc_pull_fn(default_scaler) and default_scaler.exists():
+            scaler_path = default_scaler
+        scaler: Optional[StandardScaler] = None
+        if scaler_path is not None:
+            scaler = self._load_and_validate_scaler(scaler_path, expected_features=in_features)
+        elif require_scaler:
+            raise FileNotFoundError(
+                f"Không tìm thấy tệp StandardScaler khớp mode='{mode}' cho checkpoint '{ckpt_path}'."
+            )
+
+        return ModelBundle(
+            model=model,
+            scaler=scaler,
+            feature_cols=feature_cols,
+            metadata=meta,
+            checkpoint_path=ckpt_path,
+            scaler_path=scaler_path,
+            source="local",
+        )
+
+    def load_champion_bundle(
+        self,
+        mode: Literal["multivariate", "univariate"] = "multivariate",
+        horizon: int = 24,
+        device: str = "cpu",
+        require_scaler: bool = True,
+    ) -> ModelBundle:
+        """Tự động nạp mô hình `champion` (MSE tốt nhất) từ `champion_registry.json` hoặc bảng summary."""
+        key = f"{mode}_H{horizon}"
+        reg_path = self.output_dir / "reports" / "champion_registry.json"
+        chosen_model: Optional[str] = None
+
+        if reg_path.exists():
+            data = json.loads(reg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and key in data and "model" in data[key]:
+                chosen_model = str(data[key]["model"]).strip().lower()
+
+        if chosen_model is None:
+            summary_csv = self.output_dir / "reports" / f"global_pretrain_summary_{mode}_H{horizon}.csv"
+            if summary_csv.exists():
+                df = pd.read_csv(summary_csv)
+                if not df.empty and "mse_mean" in df.columns:
+                    best_row = df.loc[df["mse_mean"].astype(float).idxmin()]
+                    chosen_model = str(best_row["model"]).strip().lower()
+
+        if chosen_model is None:
+            raise FileNotFoundError(
+                f"Không tìm thấy thông tin champion cho cấu hình '{key}' trong "
+                f"'{reg_path}' hoặc bảng summary."
+            )
+
+        return self.load_model_bundle(
+            model_name=chosen_model,
+            mode=mode,
+            horizon=horizon,
+            device=device,
+            require_scaler=require_scaler,
+            mlflow_alias="champion",
         )

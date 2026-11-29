@@ -195,8 +195,10 @@ stages:
     cmd: python -m src.xai.shap_explainer --config configs/default.yaml --num-bg 50 --num-eval 50
     deps:
       - src/xai/shap_explainer.py
+      - src/mlops/artifact_resolver.py
       - data/preprocess/train.csv
       - data/preprocess/test.csv
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
       - outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
     outs:
       - outputs/reports/shap_global_importance.png:
@@ -215,7 +217,9 @@ stages:
     cmd: python -m src.xai.ig_explainer --config configs/default.yaml --num-samples 30 --n-steps 30
     deps:
       - src/xai/ig_explainer.py
+      - src/mlops/artifact_resolver.py
       - data/preprocess/test.csv
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
       - outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
     outs:
       - outputs/reports/ig_smog_spike_heatmap.png:
@@ -246,4 +250,18 @@ stages:
           - mlops
     outs:
       - outputs/reports/mlops_sync_summary.json:
+          cache: false
+
+  promote_champion:
+    cmd: python -m src.mlops.promoter --config configs/default.yaml
+    deps:
+      - src/mlops/promoter.py
+      - outputs/reports/mlops_sync_summary.json
+      - outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      - outputs/ablation/ablation_contracts.json
+    params:
+      - configs/default.yaml:
+          - mlops.registry
+    metrics:
+      - outputs/reports/champion_registry.json:
           cache: false

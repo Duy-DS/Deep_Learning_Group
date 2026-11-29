@@ -368,66 +368,36 @@ class IGExplainer:
         return fig
 
 
+def _transform_features_with_scaler(
+    df: pd.DataFrame, feature_cols: List[str], scaler: Any
+) -> pd.DataFrame:
+    """Áp dụng StandardScaler lên đúng tập cột đặc trưng mà không phát sinh cảnh báo tên cột."""
+    df_scaled = df.copy()
+    if hasattr(scaler, "feature_names_in_"):
+        scaled_values = scaler.transform(df_scaled[feature_cols])
+    else:
+        scaled_values = scaler.transform(df_scaled[feature_cols].to_numpy(dtype=np.float32))
+    df_scaled[feature_cols] = scaled_values.astype(np.float32)
+    return df_scaled
+
+
 def load_model_and_checkpoint(
     checkpoint_path: str, device: str = "cpu"
 ) -> Tuple[nn.Module, List[str], Dict[str, Any]]:
-    """Nạp trọng số mô hình từ checkpoint và tự động áp dụng ResidualAnchorWrapper."""
-    ckpt = torch.load(checkpoint_path, map_location=device)
-    model_name = ckpt.get("model_name", "patchtst").lower()
-    lookback = ckpt.get("lookback", 96)
-    horizon = ckpt.get("horizon", 24)
-    in_features = ckpt.get("in_features", 31)
-    feature_cols = ckpt.get("feature_cols", [])
+    """Nạp đồng bộ mô hình (đầy đủ RevIN + ResidualAnchorWrapper) và scaler qua ArtifactResolver."""
+    from src.mlops.artifact_resolver import ArtifactResolver
 
-    if "patchtst" in model_name:
-        from src.models.patchtst import PatchTSTModel
-
-        base_model = PatchTSTModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-            dropout=ckpt.get("dropout", 0.25),
-        )
-    elif "lstm" in model_name:
-        from src.models.lstm import LSTMModel
-
-        base_model = LSTMModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-            dropout=ckpt.get("dropout", 0.2),
-        )
-    elif "dlinear" in model_name:
-        from src.models.dlinear import DLinearModel
-
-        base_model = DLinearModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-        )
-    elif "informer" in model_name:
-        from src.models.informer import InformerModel
-
-        base_model = InformerModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-        )
-    else:
-        raise ValueError(f"Không hỗ trợ mô hình: {model_name}")
-
-    if "res_scale" in ckpt.get("model_state_dict", {}):
-        from training_loop import ResidualAnchorWrapper
-
-        model = ResidualAnchorWrapper(
-            base_model, horizon=horizon, in_features=in_features
-        )
-    else:
-        model = base_model
-
-    model.load_state_dict(ckpt["model_state_dict"])
-    model.to(device).eval()
-    return model, feature_cols, ckpt
+    resolver = ArtifactResolver()
+    bundle = resolver.load_from_checkpoint_path(
+        checkpoint_path=checkpoint_path,
+        device=device,
+        require_scaler=False,
+    )
+    ckpt = dict(bundle.metadata)
+    ckpt["scaler"] = bundle.scaler
+    ckpt["scaler_path"] = str(bundle.scaler_path) if bundle.scaler_path else None
+    ckpt["checkpoint_path"] = str(bundle.checkpoint_path)
+    return bundle.model, bundle.feature_cols, ckpt
 
 
 def extract_spikes_and_normal_windows(
@@ -441,22 +411,41 @@ def extract_spikes_and_normal_windows(
     stride: int = 12,
     num_samples: int = 40,
     seed: int = 42,
+    scaler: Optional[Any] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Trích xuất tập mẫu đỉnh ô nhiễm (Spikes) và ngày bình thường (Normal) từ tệp CSV."""
+    """Trích xuất mẫu đỉnh ô nhiễm (Spikes) và ngày bình thường (Normal) từ tệp CSV.
+
+    Ngưỡng lọc `spike_threshold` (> 150 µg/m³) và `normal_threshold` (<= 75 µg/m³) luôn
+    được đánh giá trên cột mục tiêu `pm2.5` thang đo gốc, còn tensor đầu vào `X` sẽ được
+    chuẩn hóa Z-score bằng `scaler` (nếu cung cấp) để khớp với phân phối huấn luyện.
+    """
     from src.data_pipeline.dataset import make_sliding_windows
 
     df = pd.read_csv(csv_path)
-    X, y = make_sliding_windows(
-        df,
-        feature_cols=feature_cols,
-        target_col=target_col,
-        lookback=lookback,
-        horizon=horizon,
-        stride=stride,
-    )
+    if scaler is not None:
+        df_work = _transform_features_with_scaler(df, feature_cols, scaler)
+        raw_target_col = "__raw_target_pm25__"
+        df_work[raw_target_col] = df[target_col].to_numpy(dtype=np.float32)
+        X, y_raw = make_sliding_windows(
+            df_work,
+            feature_cols=feature_cols,
+            target_col=raw_target_col,
+            lookback=lookback,
+            horizon=horizon,
+            stride=stride,
+        )
+    else:
+        X, y_raw = make_sliding_windows(
+            df,
+            feature_cols=feature_cols,
+            target_col=target_col,
+            lookback=lookback,
+            horizon=horizon,
+            stride=stride,
+        )
 
-    spikes_mask = y[:, 0] > spike_threshold
-    normal_mask = y[:, 0] <= normal_threshold
+    spikes_mask = y_raw[:, 0] > spike_threshold
+    normal_mask = y_raw[:, 0] <= normal_threshold
 
     X_spikes = X[spikes_mask]
     X_normal = X[normal_mask]
@@ -480,34 +469,65 @@ def run_t0402_pipeline(
     output_dir: str = "outputs/reports",
     n_steps: int = 40,
     num_samples: int = 30,
+    use_champion: bool = False,
+    mode: str = "multivariate",
+    horizon: int = 24,
 ) -> Dict[str, Any]:
-    """Chạy toàn bộ quy trình nghiệm thu T0402 trên dữ liệu thực tế."""
+    """Chạy toàn bộ quy trình nghiệm thu T0402 trên dữ liệu đã chuẩn hóa và checkpoint thật."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    ckpt_path = (
-        checkpoint_path
-        or "outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt"
-    )
+    if use_champion and checkpoint_path is None:
+        from src.mlops.artifact_resolver import ArtifactResolver
 
-    print(f"[INFO] 1. Nạp mô hình từ checkpoint: {ckpt_path} (Thiết bị: {device})")
-    model, feature_cols, ckpt = load_model_and_checkpoint(ckpt_path, device=device)
+        resolver = ArtifactResolver()
+        bundle = resolver.load_champion_bundle(
+            mode=mode,  # type: ignore[arg-type]
+            horizon=horizon,
+            device=device,
+            require_scaler=True,
+        )
+        model = bundle.model
+        feature_cols = bundle.feature_cols
+        ckpt = dict(bundle.metadata)
+        ckpt["scaler"] = bundle.scaler
+        ckpt["scaler_path"] = str(bundle.scaler_path) if bundle.scaler_path else None
+        ckpt["checkpoint_path"] = str(bundle.checkpoint_path)
+        ckpt_path = str(bundle.checkpoint_path)
+        print(
+            f"[INFO] 1. Nạp mô hình CHAMPION ({ckpt.get('model_name')}) từ: {ckpt_path} "
+            f"(Thiết bị: {device})"
+        )
+    else:
+        ckpt_path = (
+            checkpoint_path
+            or "outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt"
+        )
+        print(f"[INFO] 1. Nạp mô hình từ checkpoint: {ckpt_path} (Thiết bị: {device})")
+        model, feature_cols, ckpt = load_model_and_checkpoint(ckpt_path, device=device)
+
+    scaler = ckpt.get("scaler")
+    if scaler is not None:
+        print(f"[INFO]    Đã nạp StandardScaler khớp đặc trưng: {ckpt.get('scaler_path')}")
+    else:
+        print("[WARN]    Không tìm thấy StandardScaler đi kèm; dữ liệu đầu vào sẽ giữ thang đo gốc.")
 
     with open(config_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
     data_dir = cfg.get("paths", {}).get("data_dir", "data/preprocess")
     test_path = f"{data_dir}/test.csv"
-    lookback = ckpt.get("lookback", 96)
-    horizon = ckpt.get("horizon", 24)
+    lookback = int(ckpt.get("lookback", 96))
+    ckpt_horizon = int(ckpt.get("horizon", horizon))
 
     print(f"[INFO] 2. Trích xuất đỉnh ô nhiễm (PM2.5 > 150) và ngày bình thường từ: {test_path}")
     spikes_tensor, normal_tensor = extract_spikes_and_normal_windows(
         test_path,
         feature_cols=feature_cols,
         lookback=lookback,
-        horizon=horizon,
+        horizon=ckpt_horizon,
         num_samples=num_samples,
         stride=12,
         seed=42,
+        scaler=scaler,
     )
     print(f"[INFO] Đã trích xuất {len(spikes_tensor)} mẫu đỉnh ô nhiễm và {len(normal_tensor)} mẫu ngày bình thường.")
 
@@ -525,6 +545,9 @@ def run_t0402_pipeline(
     # Xuất JSON
     json_file = out_path / "ig_smog_spikes_attribution.json"
     dashboard_data = explainer.export_for_dashboard(spike_attrs, spike_deltas, top_k=15)
+    dashboard_data["model_name"] = ckpt.get("model_name", "unknown")
+    dashboard_data["checkpoint_path"] = ckpt_path
+    dashboard_data["input_scaled"] = scaler is not None
     with open(json_file, "w", encoding="utf-8") as f:
         json.dump(dashboard_data, f, indent=2, ensure_ascii=False)
     print(f"[INFO] Đã lưu kết quả JSON tại: {json_file}")
@@ -574,6 +597,13 @@ if __name__ == "__main__":
     parser.add_argument("--smoke-test", action="store_true", help="Chạy smoke test trên dummy data")
     parser.add_argument("--config", type=str, default="configs/default.yaml", help="Đường dẫn file cấu hình")
     parser.add_argument("--checkpoint", type=str, default=None, help="Đường dẫn checkpoint cần giải thích")
+    parser.add_argument(
+        "--champion",
+        action="store_true",
+        help="Tự động nạp mô hình Champion (MSE tốt nhất) kèm StandardScaler qua ArtifactResolver",
+    )
+    parser.add_argument("--mode", type=str, default="multivariate", choices=["multivariate", "univariate"])
+    parser.add_argument("--horizon", type=int, default=24, help="Horizon dự báo khi dùng --champion")
     parser.add_argument("--n-steps", type=int, default=40, help="Số bước xấp xỉ tích phân Riemann")
     parser.add_argument("--num-samples", type=int, default=30, help="Số mẫu đỉnh ô nhiễm cần trích xuất")
     parser.add_argument("--output-dir", type=str, default="outputs/reports", help="Thư mục xuất báo cáo")
@@ -589,4 +619,7 @@ if __name__ == "__main__":
             output_dir=args.output_dir,
             n_steps=args.n_steps,
             num_samples=args.num_samples,
+            use_champion=args.champion,
+            mode=args.mode,
+            horizon=args.horizon,
         )
