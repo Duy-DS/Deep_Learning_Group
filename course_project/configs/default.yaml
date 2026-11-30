@@ -106,12 +106,15 @@ pretrain:
   dropout: 0.30
   use_residual_anchor: false           # TẮT ResidualAnchorWrapper (gỡ nút thắt phẳng & xung đột RevIN)
   val_selection_mode: "balanced_dev"   # Chọn checkpoint cân bằng 50/50 mùa Đông (train_dev) & Hè (dev)
-  loss_fn: "PeakShapeLoss"             # Peak-Weighted MSE + Temporal Slope Loss (đánh giá vẫn dùng MSE/MAE chuẩn)
+  loss_type: "peak_shape"              # Loss bắt đỉnh cho gradient; validation chọn bằng MSE chuẩn
+  loss_fn: "peak_shape"                # Tương thích ngược với các lệnh --loss-fn
   huber_delta: 2.5
-  peak_threshold_z: 0.84               # ~150 ug/m3 trong không gian z-score (mean=82.2, std=80.7)
-  peak_alpha: 0.15                     # Điểm ngọt trên 12 trạm: PatchTST 0.8027 MSE, SpikeMAE 82.2, PeakCap 72.0%
-  diff_weight: 0.05                    # Giữ biên độ sắc nét (Range ~48%) mà không đẩy ngoại lai MSE
-  peak_max_weight: 3.0                 # Chặn trên trọng số chống nhiễu ngoại lai cực đoan
+  peak_threshold_z: 0.84               # Ngưỡng z-score xấp xỉ 150 µg/m³ theo scaler của tập Train
+  peak_alpha: 0.15                     # Hệ số tăng trọng số điểm vượt ngưỡng
+  peak_slope_weight: 0.05              # Trọng số sai phân bậc nhất theo thời gian
+  diff_weight: 0.05                    # Bí danh tương thích với cấu hình cũ
+  peak_max_weight: 3.0                 # Chặn trần trọng số điểm đỉnh
+  spike_threshold_ugm3: 150.0          # Ngưỡng vật lý dùng cho metric chẩn đoán, không dùng để fit scaler
   eval_metric: "MSELoss"
   optimizer: "AdamW"
   scheduler: "StepwiseWarmupCosine"
@@ -141,12 +144,15 @@ finetune:
   unfreeze_backbone: false
   val_selection_mode: "balanced_dev"   # Tránh overfit vào riêng tập dev mùa hè của trạm
   seed: 42
-  loss_fn: "PeakShapeLoss"
+  loss_type: "peak_shape"
+  loss_fn: "peak_shape"
   huber_delta: 2.5
   peak_threshold_z: 0.84
   peak_alpha: 0.15
+  peak_slope_weight: 0.05
   diff_weight: 0.05
   peak_max_weight: 3.0
+  spike_threshold_ugm3: 150.0
   scheduler: "ReduceLROnPlateau"
   scheduler_factor: 0.5
   scheduler_patience: 2
@@ -170,6 +176,7 @@ models:
     use_revin_wrapper: false
 
   informer:
+    use_revin: false
     d_model: 128
     n_heads: 4
     e_layers: 2
@@ -185,6 +192,7 @@ models:
     use_revin_wrapper: false           # Tắt RevIN theo chứng cứ A/B (-16.2% MSE H=24, -25.7% MSE H=192)
 
   informer_full:
+    use_revin: false
     d_model: 128
     n_heads: 4
     e_layers: 2
@@ -204,11 +212,12 @@ models:
     num_layers: 2
     dropout: 0.30
     lr: 3.0e-4
-    use_revin_wrapper: false           # Tắt RevIN theo chứng cứ A/B (-14.5% MSE H=24, giữ hồi quy H=192)
-
+    use_revin: false
+    use_revin_wrapper: false           # Tắt wrapper RevIN mặc định sau StandardScaler
   dlinear:
     kernel_size: 25
     lr: 1.0e-3
+    use_revin: false
     use_revin_wrapper: false
 
 ablation:

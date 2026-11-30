@@ -11,8 +11,10 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
+import pandas as pd
 import pytest
 import torch
+from torch.utils.data import DataLoader, TensorDataset
 
 COURSE_PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(COURSE_PROJECT_DIR) not in sys.path:
@@ -32,6 +34,7 @@ from training_loop import (
     build_model,
     build_optimizer_param_groups,
     compute_selection_score,
+    evaluate,
     load_model_configs,
 )
 
@@ -148,6 +151,25 @@ def test_yaml_and_default_constructor_strict_compatibility_for_wp04_wp05() -> No
                 wp04_model.load_state_dict(trained_model.state_dict(), strict=True)
 
 
+def test_informer_frozen_backbone_excludes_attention_projections() -> None:
+    """
+    Bảo đảm khóa backbone Informer không mở các projection Q/K/V/O của encoder.
+    """
+    model = build_model("informer", 96, 24, 31, torch.device("cpu"), use_wrappers=True)
+    configure_trainable_layers(
+        model, model_name="informer", freeze_backbone=True, use_wrappers=True
+    )
+    trainable_names = [name for name, param in model.named_parameters() if param.requires_grad]
+    assert trainable_names
+    assert all("encoder_layers" not in name for name in trainable_names)
+    assert all("self_attn" not in name for name in trainable_names if name.startswith("encoder_layers"))
+    assert all("query_projection" not in name for name in trainable_names)
+    assert all("key_projection" not in name for name in trainable_names)
+    assert all("value_projection" not in name for name in trainable_names)
+    assert all("out_projection" not in name for name in trainable_names)
+    assert any(name.startswith("projection.0") for name in trainable_names)
+    assert any(name.startswith("projection.3") for name in trainable_names)
+
 @pytest.mark.parametrize("model_name", ["patchtst", "informer", "dlinear", "lstm"])
 @pytest.mark.parametrize("in_features", [31, 1])
 def test_onnx_opset17_export_and_parity(model_name: str, in_features: int) -> None:
@@ -245,6 +267,14 @@ def test_peak_shape_loss_and_balanced_selection() -> None:
     err = torch.full((2, 24), 0.5)
     assert loss_fn(y_high - err, y_high) > loss_fn(y_low - err, y_low)
 
+    # Loss phải hữu hạn, khả vi và hỗ trợ cả đầu ra có chiều kênh đơn.
+    pred = torch.randn(3, 24, 1, requires_grad=True)
+    target = torch.randn(3, 24, 1)
+    finite_loss = loss_fn(pred, target)
+    assert torch.isfinite(finite_loss)
+    finite_loss.backward()
+    assert pred.grad is not None and torch.isfinite(pred.grad).all()
+
     # Kiểm tra cân bằng mùa: cùng tỷ lệ MSE/var = 0.5 cho val_score = 0.5
     score = compute_selection_score(
         train_dev_mse=0.50, dev_mse=0.15, var_train_dev=1.00, var_dev=0.30, mode="balanced_dev"
@@ -257,6 +287,67 @@ def test_peak_shape_loss_and_balanced_selection() -> None:
     assert len(opt_groups) == 2
     assert opt_groups[0]["weight_decay"] == 1e-2
     assert opt_groups[1]["weight_decay"] == 0.0
+
+
+def test_evaluate_returns_peak_diagnostics_without_changing_standard_metrics() -> None:
+    """
+    Kiểm tra metric chuẩn Z-score và metric đỉnh vật lý được trả tách biệt.
+    """
+    class HangSoModel(torch.nn.Module):
+        """
+        Mô hình nhỏ trả về hằng số dự báo để kiểm tra luồng đánh giá.
+        """
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            """
+            Trả tensor dự báo theo hợp đồng `[B,H,1]`.
+            """
+            return torch.zeros((x.size(0), 24, 1), dtype=x.dtype, device=x.device)
+
+    x = torch.zeros(2, 96, 31)
+    y = torch.full((2, 24), 2.0)
+    y[0, 0] = 3.0
+    loader = DataLoader(TensorDataset(x, y), batch_size=2)
+    metrics = evaluate(
+        model=HangSoModel(),
+        dataloader=loader,
+        criterion=torch.nn.MSELoss(),
+        device=torch.device("cpu"),
+        target_mean=80.0,
+        target_scale=40.0,
+        spike_threshold_ugm3=150.0,
+    )
+    assert {"mse", "mae", "rmse", "range_ratio", "spike_mae_ugm3", "peak_capture_ratio"} <= set(metrics)
+    assert metrics["mse"] == pytest.approx(float(torch.mean(y**2)))
+    assert metrics["mae"] == pytest.approx(float(torch.mean(torch.abs(y))))
+    assert metrics["range_ratio"] >= 0.0
+    assert metrics["spike_mae_ugm3"] >= 0.0
+    assert np.isfinite(metrics["peak_capture_ratio"])
+    assert np.isfinite(metrics["spike_rmse_ugm3"])
+    assert metrics["mse"] == pytest.approx(float(torch.mean(y ** 2)))
+    assert metrics["mae"] == pytest.approx(float(torch.mean(torch.abs(y))))
+
+
+def test_peak_shape_loss_finite_gradient_and_mse_option() -> None:
+    """
+    Xác nhận loss bắt đỉnh luôn hữu hạn, truyền gradient đúng và hỗ trợ MSE thuần.
+    """
+    criterion = build_criterion(
+        "peak_shape",
+        peak_threshold_z=0.84,
+        peak_alpha=0.15,
+        slope_weight=0.05,
+        peak_max_weight=3.0,
+    )
+    preds = torch.tensor([[[0.2], [0.8], [1.4], [0.5]]], requires_grad=True)
+    targets = torch.tensor([[[0.1], [1.0], [1.8], [0.4]]])
+    loss = criterion(preds, targets)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert preds.grad is not None
+    assert torch.isfinite(preds.grad).all()
+    assert torch.count_nonzero(preds.grad).item() == preds.numel()
+    assert isinstance(build_criterion("mse"), torch.nn.MSELoss)
 
 
 def test_legacy_checkpoint_detection_and_reload() -> None:
