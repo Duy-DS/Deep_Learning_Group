@@ -397,17 +397,18 @@ def finetune_single_station(
     backbone_lr_ratio: float = 0.1,
     weight_decay: float = 1e-2,
     patience: int = 5,
-    loss_fn: str = "PeakShapeLoss",
+    loss_fn: str = "peak_shape",
     huber_delta: float = 2.5,
     peak_threshold_z: float = 0.84,
-    peak_alpha: float = 0.25,
-    diff_weight: float = 0.10,
-    peak_max_weight: float = 3.5,
+    peak_alpha: float = 0.15,
+    diff_weight: float = 0.05,
+    peak_max_weight: float = 3.0,
     val_selection_mode: str = "balanced_dev",
     freeze_backbone: bool = True,
     model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
     target_mean: Optional[float] = None,
     target_scale: Optional[float] = None,
+    spike_threshold_ugm3: float = 150.0,
     station_ckpt_dir: str | Path = "outputs/checkpoints/stations",
     log_dir: str | Path = "outputs/logs",
     seed: int = 42,
@@ -544,6 +545,7 @@ def finetune_single_station(
         calc,
         target_mean=target_mean,
         target_scale=target_scale,
+        spike_threshold_ugm3=spike_threshold_ugm3,
         max_batches=limit_val_batches,
     )
 
@@ -752,6 +754,7 @@ def finetune_single_station(
         calc,
         target_mean=target_mean,
         target_scale=target_scale,
+        spike_threshold_ugm3=spike_threshold_ugm3,
         max_batches=limit_val_batches,
     )
 
@@ -842,12 +845,13 @@ def run_fine_tuning_pipeline(
     backbone_lr_ratio: float = 0.1,
     weight_decay: float = 1e-2,
     patience: int = 5,
-    loss_fn: str = "PeakShapeLoss",
+    loss_fn: str = "peak_shape",
     huber_delta: float = 2.5,
     peak_threshold_z: float = 0.84,
-    peak_alpha: float = 0.25,
-    diff_weight: float = 0.10,
-    peak_max_weight: float = 3.5,
+    peak_alpha: float = 0.15,
+    diff_weight: float = 0.05,
+    peak_max_weight: float = 3.0,
+    spike_threshold_ugm3: float = 150.0,
     val_selection_mode: str = "balanced_dev",
     freeze_backbone: bool = True,
     model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -961,6 +965,7 @@ def run_fine_tuning_pipeline(
                 peak_alpha=peak_alpha,
                 diff_weight=diff_weight,
                 peak_max_weight=peak_max_weight,
+                spike_threshold_ugm3=spike_threshold_ugm3,
                 val_selection_mode=val_selection_mode,
                 freeze_backbone=freeze_backbone,
                 model_configs=model_configs,
@@ -1196,10 +1201,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--backbone-lr-ratio", type=float, default=0.1)
     parser.add_argument("--weight-decay", type=float, default=2e-2)
     parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--loss-fn", type=str, default="PeakShapeLoss")
+    parser.add_argument("--loss-fn", type=str, default="peak_shape")
+    parser.add_argument("--loss-type", type=str, default=None)
     parser.add_argument("--huber-delta", type=float, default=2.5)
+    parser.add_argument("--spike-threshold-ugm3", type=float, default=150.0)
     parser.add_argument("--peak-threshold-z", type=float, default=0.84)
     parser.add_argument("--peak-alpha", type=float, default=0.15)
+    parser.add_argument("--peak-slope-weight", type=float, default=None)
     parser.add_argument("--diff-weight", type=float, default=0.05)
     parser.add_argument("--peak-max-weight", type=float, default=3.0)
     parser.add_argument(
@@ -1245,6 +1253,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mlruns-dir", type=str, default=None)
     # Nạp data.num_stations từ YAML; nếu không có thì dùng contract hiện hành là 12.
     apply_yaml_config(parser, ["paths", "data", "finetune"])
+    pre_args, _ = parser.parse_known_args()
+    if pre_args.loss_type:
+        parser.set_defaults(loss_fn=pre_args.loss_type)
+    if pre_args.peak_slope_weight is not None:
+        parser.set_defaults(diff_weight=pre_args.peak_slope_weight)
     if parser.get_default("num_stations") is None:
         parser.set_defaults(num_stations=12)
     return parser.parse_args()
@@ -1274,6 +1287,7 @@ if __name__ == "__main__":
         peak_alpha=args.peak_alpha,
         diff_weight=args.diff_weight,
         peak_max_weight=args.peak_max_weight,
+        spike_threshold_ugm3=args.spike_threshold_ugm3,
         val_selection_mode=args.val_selection_mode,
         freeze_backbone=(not args.unfreeze_backbone),
         model_configs=model_configs,

@@ -62,6 +62,8 @@ data:
   stations:
     - "Aotizhongxin"
     - "Changping"
+  raw_dir: "data/preprocess_test"
+  out_dir: "data/preprocess_test"
 
 wp02_baseline:
   models:
@@ -77,9 +79,6 @@ wp02_baseline:
 
 pretrain:
   models:
-    - "lstm"
-    - "dlinear"
-    - "informer"
     - "patchtst"
   all_supported_models:
     - "lstm"
@@ -97,12 +96,15 @@ pretrain:
   dropout: 0.30
   use_residual_anchor: false
   val_selection_mode: "balanced_dev"
-  loss_fn: "PeakShapeLoss"
+  loss_type: "peak_shape"
+  loss_fn: "peak_shape"
   huber_delta: 2.5
   peak_threshold_z: 0.84
   peak_alpha: 0.15
+  peak_slope_weight: 0.05
   diff_weight: 0.05
   peak_max_weight: 3.0
+  spike_threshold_ugm3: 150.0
   eval_metric: "MSELoss"
   optimizer: "AdamW"
   scheduler: "StepwiseWarmupCosine"
@@ -116,9 +118,6 @@ pretrain:
 
 finetune:
   models:
-    - "lstm"
-    - "dlinear"
-    - "informer"
     - "patchtst"
   ckpt_source: "wp03"
   stride: 24
@@ -132,12 +131,15 @@ finetune:
   unfreeze_backbone: false
   val_selection_mode: "balanced_dev"
   seed: 42
-  loss_fn: "PeakShapeLoss"
+  loss_type: "peak_shape"
+  loss_fn: "peak_shape"
   huber_delta: 2.5
   peak_threshold_z: 0.84
   peak_alpha: 0.15
+  peak_slope_weight: 0.05
   diff_weight: 0.05
   peak_max_weight: 3.0
+  spike_threshold_ugm3: 150.0
   scheduler: "ReduceLROnPlateau"
   scheduler_factor: 0.5
   scheduler_patience: 2
@@ -195,15 +197,17 @@ models:
     num_layers: 2
     dropout: 0.30
     lr: 3.0e-4
+    use_revin: false
     use_revin_wrapper: false
 
   dlinear:
     kernel_size: 25
     lr: 1.0e-3
+    use_revin: false
     use_revin_wrapper: false
 
 ablation:
-  ablations: ["all"]
+  ablations: ["ablation1"]
   all_horizons: [24]
   ab3_horizons: [24]
   skip_existing: true

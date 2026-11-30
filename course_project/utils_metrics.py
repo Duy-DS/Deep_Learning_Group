@@ -117,6 +117,70 @@ class MetricsCalculator:
 
         return {"mse": mse, "mae": mae}
 
+    def compute_peak_diagnostics(
+        self,
+        y_pred_z: np.ndarray,
+        y_true_z: np.ndarray,
+        target_mean: Optional[float],
+        target_scale: Optional[float],
+        spike_threshold_ugm3: float = 150.0,
+    ) -> Dict[str, float]:
+        """
+        Tính các chỉ số bắt đỉnh sau khi đổi Z-score về đơn vị PM2.5 vật lý.
+
+        Tham số:
+            y_pred_z: Dự báo chuẩn hóa, dạng [B,H] hoặc [B,H,1].
+            y_true_z: Giá trị thật chuẩn hóa, cùng kích thước với dự báo.
+            target_mean: Trung bình PM2.5 được khớp chỉ từ tập Train.
+            target_scale: Độ lệch chuẩn PM2.5 được khớp chỉ từ tập Train.
+            spike_threshold_ugm3: Ngưỡng đỉnh theo µg/m³.
+
+        Trả về:
+            Dict[str, float]: Spike MAE, Spike RMSE, Peak Capture và Range Ratio.
+            Metric spike là NaN nếu không có điểm đỉnh hoặc thiếu scaler.
+        """
+        pred = np.asarray(y_pred_z, dtype=np.float64)
+        true = np.asarray(y_true_z, dtype=np.float64)
+        if pred.ndim == 3 and pred.shape[-1] == 1:
+            pred = pred[..., 0]
+        if true.ndim == 3 and true.shape[-1] == 1:
+            true = true[..., 0]
+        if pred.shape != true.shape or pred.ndim != 2:
+            raise ValueError("Dự báo và mục tiêu phải cùng dạng [B,H] hoặc [B,H,1].")
+        if pred.size == 0:
+            raise ValueError("Không thể tính metric đỉnh trên batch rỗng.")
+
+        true_range = true.max(axis=1) - true.min(axis=1)
+        pred_range = pred.max(axis=1) - pred.min(axis=1)
+        mean_true_range = float(np.mean(true_range))
+        diagnostics = {
+            "range_ratio": float(np.mean(pred_range) / mean_true_range)
+            if mean_true_range > 1e-8
+            else 0.0,
+            "spike_mae_ugm3": float("nan"),
+            "spike_rmse_ugm3": float("nan"),
+            "peak_capture_ratio": float("nan"),
+        }
+        if target_mean is None or target_scale is None or target_scale <= 0.0:
+            return diagnostics
+        if not np.isfinite(float(target_mean)) or not np.isfinite(float(target_scale)):
+            return diagnostics
+        pred_ugm3 = np.clip(pred * float(target_scale) + float(target_mean), 0.0, None)
+        true_ugm3 = true * float(target_scale) + float(target_mean)
+        spike_points = true_ugm3 >= float(spike_threshold_ugm3)
+        if np.any(spike_points):
+            errors = pred_ugm3[spike_points] - true_ugm3[spike_points]
+            diagnostics["spike_mae_ugm3"] = float(np.mean(np.abs(errors)))
+            diagnostics["spike_rmse_ugm3"] = float(np.sqrt(np.mean(errors**2)))
+
+        spike_windows = true_ugm3.max(axis=1) >= float(spike_threshold_ugm3)
+        if np.any(spike_windows):
+            pred_peaks = pred_ugm3.max(axis=1)[spike_windows]
+            true_peaks = true_ugm3.max(axis=1)[spike_windows]
+            diagnostics["peak_capture_ratio"] = float(
+                np.mean(pred_peaks / np.maximum(true_peaks, 1e-6))
+            )
+        return diagnostics
     def compute_numpy(
         self,
         y_pred: np.ndarray,

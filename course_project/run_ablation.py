@@ -213,6 +213,7 @@ def ensure_finetune_results(
     patience: int,
     loss_fn: str,
     huber_delta: float,
+    spike_threshold_ugm3: float,
     peak_threshold_z: float,
     peak_alpha: float,
     diff_weight: float,
@@ -262,6 +263,7 @@ def ensure_finetune_results(
             patience=patience,
             loss_fn=loss_fn,
             huber_delta=huber_delta,
+            spike_threshold_ugm3=spike_threshold_ugm3,
             peak_threshold_z=peak_threshold_z,
             peak_alpha=peak_alpha,
             diff_weight=diff_weight,
@@ -635,6 +637,7 @@ def run_ablation_suite(args: argparse.Namespace) -> None:
                 patience=args.ft_patience,
                 loss_fn=args.loss_fn,
                 huber_delta=args.huber_delta,
+                spike_threshold_ugm3=args.spike_threshold_ugm3,
                 peak_threshold_z=args.peak_threshold_z,
                 peak_alpha=args.peak_alpha,
                 diff_weight=args.diff_weight,
@@ -798,10 +801,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dropout", type=float, default=0.30)
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--loss-fn", type=str, default="PeakShapeLoss")
+    parser.add_argument("--loss-fn", type=str, default="peak_shape")
+    parser.add_argument("--loss-type", type=str, default=None)
     parser.add_argument("--huber-delta", type=float, default=2.5)
+    parser.add_argument("--spike-threshold-ugm3", type=float, default=150.0)
     parser.add_argument("--peak-threshold-z", type=float, default=0.84)
     parser.add_argument("--peak-alpha", type=float, default=0.15)
+    parser.add_argument("--peak-slope-weight", type=float, default=None)
     parser.add_argument("--diff-weight", type=float, default=0.05)
     parser.add_argument("--peak-max-weight", type=float, default=3.0)
     parser.add_argument("--use-residual-anchor", action="store_true", default=False)
@@ -871,6 +877,10 @@ def parse_args() -> argparse.Namespace:
             )
 
     args = parser.parse_args()
+    if args.loss_type:
+        args.loss_fn = args.loss_type
+    if args.peak_slope_weight is not None:
+        args.diff_weight = args.peak_slope_weight
     args.data_dir = Path(args.data_dir)
     args.output_dir = Path(args.output_dir)
     return args

@@ -240,47 +240,69 @@ class PeakShapeLoss(nn.Module):
         w(y) = clamp(1 + peak_alpha * ReLU(y - peak_threshold_z), max=max_weight)
         Δy_t = y_{t} - y_{t-1}
 
-    Mục đích: Giảm hiện tượng suy biến về đường phẳng (regression-to-the-mean) và tăng khả năng
-    bắt đỉnh trong các đợt ô nhiễm nặng PM2.5 >= 150 ug/m3 mà không làm méo thang đo z-score.
+    Mục đích: Tăng mức phạt sai số tại các đỉnh PM2.5 cao và bảo toàn biến thiên thời gian.
+    Đây là loss huấn luyện; đánh giá/early stopping vẫn dùng MSE không trọng số.
     """
 
     def __init__(
         self,
         peak_threshold_z: float = 0.84,
-        peak_alpha: float = 0.25,
-        diff_weight: float = 0.10,
-        max_weight: float = 3.5,
+        peak_alpha: float = 0.15,
+        slope_weight: float = 0.05,
+        max_weight: float = 3.0,
+        diff_weight: Optional[float] = None,
     ) -> None:
         """
         Khởi tạo hàm mất mát PeakShapeLoss.
 
         Tham số:
             peak_threshold_z (float): Ngưỡng z-score bắt đầu tăng trọng số đỉnh (~150 ug/m3).
-            peak_alpha (float): Hệ số tăng trọng số tuyến tính theo mức vượt ngưỡng đỉnh.
-            diff_weight (float): Trọng số thành phần phạt sai lệch độ dốc bậc 1 theo thời gian.
-            max_weight (float): Giới hạn trên trọng số mỗi điểm tránh bùng nổ do ngoại lai cực đoan.
+            peak_alpha (float): Hệ số tăng trọng số tuyến tính theo phần vượt ngưỡng đỉnh.
+            slope_weight (float): Trọng số phạt sai lệch sai phân bậc nhất theo thời gian.
+            max_weight (float): Giới hạn trên trọng số để ổn định các điểm ngoại lai cực đoan.
+            diff_weight (Optional[float]): Bí danh tương thích ngược của `slope_weight`.
         """
         super().__init__()
         self.peak_threshold_z = float(peak_threshold_z)
         self.peak_alpha = float(peak_alpha)
-        self.diff_weight = float(diff_weight)
+        self.slope_weight = float(slope_weight if diff_weight is None else diff_weight)
+        self.diff_weight = self.slope_weight
         self.max_weight = float(max_weight)
+        if self.peak_alpha < 0.0 or self.slope_weight < 0.0:
+            raise ValueError("Trọng số loss phải không âm.")
+        if self.max_weight < 1.0:
+            raise ValueError("max_weight phải lớn hơn hoặc bằng 1.")
 
     def forward(self, preds: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        """Tính giá trị hàm mất mát PeakShapeLoss trên cặp `(preds [B, H], targets [B, H])`."""
-        sq_err = (preds - targets) ** 2
+        """
+        Tính PeakShapeLoss trên tensor dự báo/mục tiêu [B,H] hoặc [B,H,1].
+
+        Trả về:
+            Tensor vô hướng khả vi để cập nhật trọng số mô hình.
+        """
+        if preds.shape != targets.shape:
+            raise ValueError(
+                f"Kích thước dự báo {preds.shape} không khớp mục tiêu {targets.shape}."
+            )
+        pred_values = preds.squeeze(-1) if preds.ndim == 3 and preds.size(-1) == 1 else preds
+        target_values = (
+            targets.squeeze(-1)
+            if targets.ndim == 3 and targets.size(-1) == 1
+            else targets
+        )
+        sq_err = (pred_values - target_values) ** 2
         if self.peak_alpha > 0.0:
-            excess = torch.relu(targets - self.peak_threshold_z)
+            excess = torch.relu(target_values - self.peak_threshold_z)
             weights = (1.0 + self.peak_alpha * excess).clamp(max=self.max_weight)
             base_loss = torch.mean(weights * sq_err)
         else:
             base_loss = torch.mean(sq_err)
 
-        if self.diff_weight > 0.0 and preds.size(-1) > 1:
-            pred_diff = preds[:, 1:] - preds[:, :-1]
-            target_diff = targets[:, 1:] - targets[:, :-1]
+        if self.slope_weight > 0.0 and pred_values.size(-1) > 1:
+            pred_diff = pred_values[..., 1:] - pred_values[..., :-1]
+            target_diff = target_values[..., 1:] - target_values[..., :-1]
             slope_loss = torch.mean((pred_diff - target_diff) ** 2)
-            return base_loss + self.diff_weight * slope_loss
+            return base_loss + self.slope_weight * slope_loss
         return base_loss
 
 
@@ -337,12 +359,13 @@ def apply_yaml_config(parser: argparse.ArgumentParser, sections: list[str]) -> N
 
 
 def build_criterion(
-    loss_fn: str = "PeakShapeLoss",
+    loss_fn: str = "peak_shape",
     huber_delta: float = 2.5,
     peak_threshold_z: float = 0.84,
-    peak_alpha: float = 0.25,
-    diff_weight: float = 0.10,
-    peak_max_weight: float = 3.5,
+    peak_alpha: float = 0.15,
+    diff_weight: float = 0.05,
+    peak_max_weight: float = 3.0,
+    slope_weight: Optional[float] = None,
 ) -> nn.Module:
     """Khởi tạo hàm mất mát huấn luyện theo tên cấu hình."""
     name = loss_fn.strip().lower()
@@ -356,7 +379,7 @@ def build_criterion(
         return PeakShapeLoss(
             peak_threshold_z=peak_threshold_z,
             peak_alpha=peak_alpha,
-            diff_weight=diff_weight,
+            slope_weight=diff_weight if slope_weight is None else slope_weight,
             max_weight=peak_max_weight,
         )
     raise ValueError(f"Hàm mất mát không được hỗ trợ: {loss_fn}")
@@ -624,7 +647,7 @@ def _filter_init_kwargs(
     accepts_var_kw = any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
     )
-    meta_only_keys = {"use_revin_wrapper", "lr"}
+    meta_only_keys = {"use_revin_wrapper", "use_revin", "lr"}
 
     merged = dict(base_kwargs)
     if extra_kwargs:
@@ -754,6 +777,8 @@ def build_model(
     else:
         want_revin_wrapper = False
 
+    if name == "patchtst" and hasattr(backbone, "use_revin"):
+        backbone.use_revin = bool(extra.get("use_revin", False))
     if want_revin_wrapper:
         # Nếu bật ResidualAnchorWrapper cũ, RevIN không cộng mean và tắt affine như bản legacy
         model: nn.Module = RevINModelWrapper(
@@ -948,47 +973,20 @@ def evaluate(
     mae = float(raw_metrics["mae"])
     rmse = float(raw_metrics.get("rmse", math.sqrt(max(0.0, mse))))
 
-    # Chẩn đoán độ phẳng (tỷ lệ biên độ dao động nội khung dự báo so với thực tế)
-    p_np = all_preds.squeeze(-1).numpy()
-    t_np = all_targets.squeeze(-1).numpy()
-    true_ranges = t_np.max(axis=1) - t_np.min(axis=1)
-    pred_ranges = p_np.max(axis=1) - p_np.min(axis=1)
-    mean_true_range = float(np.mean(true_ranges))
-    range_ratio = (
-        float(np.mean(pred_ranges) / mean_true_range) if mean_true_range > 1e-8 else 0.0
+    diagnostics = calc.compute_peak_diagnostics(
+        y_pred_z=all_preds.squeeze(-1).numpy(),
+        y_true_z=all_targets.squeeze(-1).numpy(),
+        target_mean=target_mean,
+        target_scale=target_scale,
+        spike_threshold_ugm3=spike_threshold_ugm3,
     )
-
     result: Dict[str, float] = {
         "loss": total_loss / max(total_samples, 1),
         "mse": mse,
         "rmse": rmse,
         "mae": mae,
-        "range_ratio": range_ratio,
+        **diagnostics,
     }
-
-    # Chẩn đoán khả năng bắt đỉnh trên vùng ô nhiễm nặng (>= 150 ug/m3)
-    if target_mean is not None and target_scale is not None and target_scale > 0:
-        p_ug = np.clip(p_np * target_scale + target_mean, 0.0, None)
-        t_ug = t_np * target_scale + target_mean
-        spike_pts = t_ug >= spike_threshold_ugm3
-        if np.any(spike_pts):
-            diff_spike = p_ug[spike_pts] - t_ug[spike_pts]
-            result["spike_mae_ugm3"] = float(np.mean(np.abs(diff_spike)))
-            result["spike_rmse_ugm3"] = float(math.sqrt(float(np.mean(diff_spike**2))))
-        else:
-            result["spike_mae_ugm3"] = float("nan")
-            result["spike_rmse_ugm3"] = float("nan")
-
-        t_win_max = t_ug.max(axis=1)
-        p_win_max = p_ug.max(axis=1)
-        spike_wins = t_win_max >= spike_threshold_ugm3
-        if np.any(spike_wins):
-            result["peak_capture_ratio"] = float(
-                np.mean(p_win_max[spike_wins] / np.maximum(t_win_max[spike_wins], 1e-6))
-            )
-        else:
-            result["peak_capture_ratio"] = float("nan")
-
     return result
 
 
@@ -1183,12 +1181,13 @@ class TrainingPipeline:
         dropout: float = 0.30,
         epochs: int = 25,
         patience: int = 5,
-        loss_fn: str = "PeakShapeLoss",
+        loss_fn: str = "peak_shape",
         huber_delta: float = 2.5,
         peak_threshold_z: float = 0.84,
         peak_alpha: float = 0.15,
         diff_weight: float = 0.05,
         peak_max_weight: float = 3.0,
+        spike_threshold_ugm3: float = 150.0,
         use_residual_anchor: bool = False,
         val_selection_mode: str = "balanced_dev",
         model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -1219,6 +1218,7 @@ class TrainingPipeline:
         self.peak_alpha = peak_alpha
         self.diff_weight = diff_weight
         self.peak_max_weight = peak_max_weight
+        self.spike_threshold_ugm3 = spike_threshold_ugm3
         self.use_residual_anchor = use_residual_anchor
         self.val_selection_mode = val_selection_mode
         self.model_configs = dict(model_configs) if model_configs else {}
@@ -1281,6 +1281,8 @@ class TrainingPipeline:
             use_residual_anchor=self.use_residual_anchor,
             model_kwargs=model_kwargs,
         )
+        if model_name.strip().lower() == "patchtst" and hasattr(model, "use_revin"):
+            model.use_revin = bool(model_kwargs.get("use_revin", False))
         trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
 
         train_criterion = build_criterion(
@@ -1346,6 +1348,7 @@ class TrainingPipeline:
                 eval_criterion,
                 self.device,
                 self.metrics_calc,
+                spike_threshold_ugm3=self.spike_threshold_ugm3,
                 max_batches=self.limit_val_batches,
             )
             dev_metrics = evaluate(
@@ -1354,6 +1357,7 @@ class TrainingPipeline:
                 eval_criterion,
                 self.device,
                 self.metrics_calc,
+                spike_threshold_ugm3=self.spike_threshold_ugm3,
                 max_batches=self.limit_val_batches,
             )
             dev_loss = dev_metrics["loss"]
@@ -1470,6 +1474,7 @@ class TrainingPipeline:
             self.metrics_calc,
             target_mean=target_mean,
             target_scale=target_scale,
+            spike_threshold_ugm3=self.spike_threshold_ugm3,
             max_batches=self.limit_val_batches,
         )
 
@@ -1852,10 +1857,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dropout", type=float, default=0.30)
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--loss-fn", type=str, default="PeakShapeLoss")
+    parser.add_argument("--loss-fn", type=str, default="peak_shape")
+    parser.add_argument("--loss-type", type=str, default=None)
     parser.add_argument("--huber-delta", type=float, default=2.5)
     parser.add_argument("--peak-threshold-z", type=float, default=0.84)
     parser.add_argument("--peak-alpha", type=float, default=0.15)
+    parser.add_argument("--peak-slope-weight", type=float, default=None)
+    parser.add_argument("--spike-threshold-ugm3", type=float, default=150.0)
     parser.add_argument("--diff-weight", type=float, default=0.05)
     parser.add_argument("--peak-max-weight", type=float, default=3.0)
     parser.add_argument(
@@ -1891,6 +1899,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mlruns-dir", type=str, default=None)
     apply_yaml_config(parser, ["paths", "data", "pretrain"])
     args = parser.parse_args()
+    if args.loss_type:
+        args.loss_fn = args.loss_type
+    if args.peak_slope_weight is not None:
+        args.diff_weight = args.peak_slope_weight
     args.data_dir = Path(args.data_dir)
     args.output_dir = Path(args.output_dir)
     return args
@@ -1919,6 +1931,7 @@ if __name__ == "__main__":
         peak_alpha=args.peak_alpha,
         diff_weight=args.diff_weight,
         peak_max_weight=args.peak_max_weight,
+        spike_threshold_ugm3=args.spike_threshold_ugm3,
         use_residual_anchor=args.use_residual_anchor,
         val_selection_mode=args.val_selection_mode,
         model_configs=model_configs,
