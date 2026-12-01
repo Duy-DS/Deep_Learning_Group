@@ -219,6 +219,26 @@ models:
     lr: 1.0e-3
     use_revin: false
     use_revin_wrapper: false
+mlops:
+  dagshub_owner: ""
+  dagshub_repo: "beijing-pm25-deeplearning"
+  dvc_remote_name: "dagshub"
+  dvc_protocol: "s3"
+  tracking_uri: ""
+  offline_fallback: true
+  local_tracking_uri: "sqlite:///mlruns/mlflow.db"
+  local_artifact_root: "mlruns/artifacts"
+  experiments:
+    pretrain: "BPM25_Global_Pretraining"
+    finetune: "BPM25_Station_Finetuning"
+    ablation_xai: "BPM25_Ablation_And_XAI"
+  registry:
+    enabled: true
+    model_prefix: "BPM25"
+    default_alias: "candidate"
+    champion_alias: "champion"
+    log_checkpoint_artifact: false
+    nested_runs: false
 
 ablation:
   ablations: ["all"]
