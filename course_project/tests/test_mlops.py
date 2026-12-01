@@ -50,6 +50,9 @@ def isolate_mlflow_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "MLFLOW_TRACKING_PASSWORD",
     ):
         monkeypatch.delenv(key, raising=False)
+    import src.utils.exp_backup as exp_backup
+
+    monkeypatch.setattr(exp_backup, "load_env_file", lambda *args, **kwargs: {})
 
 
 def _make_sample_config(tmp_path: Path) -> Path:
@@ -634,6 +637,373 @@ def test_resolve_dvc_executable_finds_venv_sibling(
     monkeypatch.setattr(sys, "executable", str(bin_dir / "python"))
     monkeypatch.setattr(dvc_setup.shutil, "which", lambda _: None)
     assert dvc_setup.resolve_dvc_executable() == str(executable)
+
+
+def test_gdrive_upload_skips_without_noninteractive_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Thiếu credentials thì bỏ qua upload và không khởi tạo OAuth tương tác."""
+    import builtins
+    import src.utils.exp_backup as exp_backup
+
+    for key in (
+        "GDRIVE_CLIENT_ID",
+        "GDRIVE_CLIENT_SECRET",
+        "GDRIVE_REFRESH_TOKEN",
+        "GDRIVE_SERVICE_ACCOUNT_JSON",
+        "GDRIVE_OAUTH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    def fail_if_input_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("Backup Google Drive không được yêu cầu nhập dữ liệu tương tác.")
+
+    monkeypatch.setattr(builtins, "input", fail_if_input_called)
+    manager = exp_backup.ExperimentBackupManager(
+        project_root=tmp_path,
+        mlruns_dir=tmp_path / "mlruns_test",
+        output_dir=tmp_path / "outputs_test",
+        backup_dir=tmp_path / "backups_test",
+    )
+    result = manager.upload_to_gdrive([tmp_path / "backup.zip"])
+
+    assert result == []
+    assert "[SKIP] Không tìm thấy Google Drive non-interactive credentials" in capsys.readouterr().out
+
+
+def test_gdrive_upload_refreshes_oauth_token_without_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OAuth refresh token phải refresh qua Request mà không gọi luồng trình duyệt."""
+    import sys
+    import types
+    import src.utils.exp_backup as exp_backup
+    monkeypatch.setattr(exp_backup, "load_env_file", lambda *args, **kwargs: {})
+
+    for key in ("GDRIVE_SERVICE_ACCOUNT_JSON", "GDRIVE_OAUTH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GDRIVE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GDRIVE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GDRIVE_REFRESH_TOKEN", "refresh-token")
+
+    calls: dict[str, object] = {}
+
+    class FakeCredentials:
+        def __init__(self, **kwargs: object) -> None:
+            calls["credential_kwargs"] = kwargs
+
+        def refresh(self, request: object) -> None:
+            calls["refresh_request"] = request
+
+    class FakeRequest:
+        pass
+
+    class FakeMediaFileUpload:
+        def __init__(self, path: str, **kwargs: object) -> None:
+            calls["media_path"] = path
+
+    class FakeFiles:
+        def create(self, **kwargs: object) -> "FakeFiles":
+            calls["create_kwargs"] = kwargs
+            return self
+
+        def execute(self) -> dict[str, str]:
+            return {"id": "uploaded-id"}
+
+    class FakeDriveService:
+        def files(self) -> FakeFiles:
+            return FakeFiles()
+
+    def fake_build(*args: object, **kwargs: object) -> FakeDriveService:
+        calls["build_kwargs"] = kwargs
+        return FakeDriveService()
+
+    google_module = types.ModuleType("google")
+    google_module.__path__ = []  # type: ignore[attr-defined]
+    auth_module = types.ModuleType("google.auth")
+    auth_module.__path__ = []  # type: ignore[attr-defined]
+    transport_module = types.ModuleType("google.auth.transport")
+    transport_module.__path__ = []  # type: ignore[attr-defined]
+    requests_module = types.ModuleType("google.auth.transport.requests")
+    requests_module.Request = FakeRequest  # type: ignore[attr-defined]
+    oauth2_module = types.ModuleType("google.oauth2")
+    oauth2_module.__path__ = []  # type: ignore[attr-defined]
+    credentials_module = types.ModuleType("google.oauth2.credentials")
+    credentials_module.Credentials = FakeCredentials  # type: ignore[attr-defined]
+    service_account_module = types.ModuleType("google.oauth2.service_account")
+    service_account_module.Credentials = types.SimpleNamespace()  # type: ignore[attr-defined]
+    googleapiclient_module = types.ModuleType("googleapiclient")
+    googleapiclient_module.__path__ = []  # type: ignore[attr-defined]
+    discovery_module = types.ModuleType("googleapiclient.discovery")
+    discovery_module.build = fake_build  # type: ignore[attr-defined]
+    http_module = types.ModuleType("googleapiclient.http")
+    http_module.MediaFileUpload = FakeMediaFileUpload  # type: ignore[attr-defined]
+    fake_modules = {
+        "google": google_module,
+        "google.auth": auth_module,
+        "google.auth.transport": transport_module,
+        "google.auth.transport.requests": requests_module,
+        "google.oauth2": oauth2_module,
+        "google.oauth2.credentials": credentials_module,
+        "google.oauth2.service_account": service_account_module,
+        "googleapiclient": googleapiclient_module,
+        "googleapiclient.discovery": discovery_module,
+        "googleapiclient.http": http_module,
+    }
+    for key, module in fake_modules.items():
+        monkeypatch.setitem(sys.modules, key, module)
+
+    backup_file = tmp_path / "backup.zip"
+    backup_file.write_bytes(b"zip-test")
+    manager = exp_backup.ExperimentBackupManager(project_root=tmp_path)
+
+    uploaded = manager.upload_to_gdrive([backup_file])
+
+    assert uploaded == ["uploaded-id"]
+    assert isinstance(calls["refresh_request"], FakeRequest)
+    credential_kwargs = calls["credential_kwargs"]
+    assert credential_kwargs["refresh_token"] == "refresh-token"  # type: ignore[index]
+    assert calls["build_kwargs"]["cache_discovery"] is False  # type: ignore[index]
+    assert "google.colab.auth" not in sys.modules
+    assert "kaggle_secrets" not in sys.modules
+
+
+@pytest.mark.parametrize("credential_kind", ["service_account_json", "service_account_path", "access_token"])
+def test_gdrive_upload_supports_noninteractive_service_account_and_access_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    credential_kind: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Service Account JSON/path và access token khởi tạo client mà không mở OAuth prompt."""
+    import sys
+    import types
+    import json as json_module
+    import src.utils.exp_backup as exp_backup
+
+    for key in (
+        "GDRIVE_CLIENT_ID",
+        "GDRIVE_CLIENT_SECRET",
+        "GDRIVE_REFRESH_TOKEN",
+        "GDRIVE_SERVICE_ACCOUNT_JSON",
+        "GDRIVE_OAUTH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    service_account_payload = json_module.dumps(
+        {"type": "service_account", "project_id": "unit-test"}
+    )
+    if credential_kind == "service_account_json":
+        monkeypatch.setenv("GDRIVE_SERVICE_ACCOUNT_JSON", service_account_payload)
+    elif credential_kind == "service_account_path":
+        credentials_path = tmp_path / "service-account.json"
+        credentials_path.write_text(service_account_payload, encoding="utf-8")
+        monkeypatch.setenv("GDRIVE_SERVICE_ACCOUNT_JSON", str(credentials_path))
+    else:
+        monkeypatch.setenv("GDRIVE_OAUTH_TOKEN", "unit-test-access-token")
+
+    calls: dict[str, object] = {}
+
+    class FakeCredentials:
+        def __init__(self, **kwargs: object) -> None:
+            calls["oauth_credentials"] = kwargs
+
+    class FakeServiceAccountCredentials:
+        @staticmethod
+        def from_service_account_info(info: dict[str, object], **kwargs: object) -> object:
+            calls["service_account_info"] = info
+            return FakeServiceAccountCredential()
+
+        @staticmethod
+        def from_service_account_file(path: str, **kwargs: object) -> object:
+            calls["service_account_path"] = path
+            return FakeServiceAccountCredential()
+
+    class FakeServiceAccountCredential:
+        def refresh(self, request: object) -> None:
+            calls["service_account_refresh_request"] = request
+
+    class FakeRequest:
+        pass
+
+    class FakeMediaFileUpload:
+        def __init__(self, path: str, **kwargs: object) -> None:
+            calls["media_path"] = path
+
+    class FakeFiles:
+        def create(self, **kwargs: object) -> "FakeFiles":
+            return self
+
+        def execute(self) -> dict[str, str]:
+            return {"id": "noninteractive-id"}
+
+    class FakeDriveService:
+        def files(self) -> FakeFiles:
+            return FakeFiles()
+
+    def fake_build(*args: object, **kwargs: object) -> FakeDriveService:
+        calls["build_credentials"] = kwargs["credentials"]
+        return FakeDriveService()
+
+    modules = {
+        "google": types.ModuleType("google"),
+        "google.auth": types.ModuleType("google.auth"),
+        "google.auth.transport": types.ModuleType("google.auth.transport"),
+        "google.auth.transport.requests": types.SimpleNamespace(Request=FakeRequest),
+        "google.oauth2": types.ModuleType("google.oauth2"),
+        "google.oauth2.credentials": types.SimpleNamespace(Credentials=FakeCredentials),
+        "google.oauth2.service_account": types.SimpleNamespace(
+            Credentials=FakeServiceAccountCredentials
+        ),
+        "googleapiclient": types.ModuleType("googleapiclient"),
+        "googleapiclient.discovery": types.SimpleNamespace(build=fake_build),
+        "googleapiclient.http": types.SimpleNamespace(MediaFileUpload=FakeMediaFileUpload),
+    }
+    for module_name in ("google", "google.auth", "google.auth.transport", "google.oauth2", "googleapiclient"):
+        modules[module_name].__path__ = []  # type: ignore[attr-defined]
+    for module_name, module in modules.items():
+        monkeypatch.setitem(sys.modules, module_name, module)
+
+    backup_file = tmp_path / "backup.zip"
+    backup_file.write_bytes(b"zip-test")
+    manager = exp_backup.ExperimentBackupManager(project_root=tmp_path)
+    uploaded = manager.upload_to_gdrive([backup_file])
+
+    assert uploaded == ["noninteractive-id"]
+    assert calls["build_credentials"] is not None
+    assert "accounts.google.com/o/oauth2/auth" not in capsys.readouterr().out
+    if credential_kind == "service_account_json":
+        assert calls["service_account_info"]["project_id"] == "unit-test"  # type: ignore[index]
+    elif credential_kind == "service_account_path":
+        assert calls["service_account_path"] == str(credentials_path)
+    else:
+        assert calls["oauth_credentials"]["token"] == "unit-test-access-token"  # type: ignore[index]
+    if credential_kind.startswith("service_account"):
+        assert isinstance(calls["service_account_refresh_request"], FakeRequest)
+
+
+def test_gdrive_upload_swallows_refresh_and_upload_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Refresh/lỗi quyền hoặc mạng phải skip êm và không làm hỏng backup cục bộ."""
+    import sys
+    import types
+    import src.utils.exp_backup as exp_backup
+
+    for key in ("GDRIVE_SERVICE_ACCOUNT_JSON", "GDRIVE_OAUTH_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("GDRIVE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GDRIVE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GDRIVE_REFRESH_TOKEN", "refresh-token")
+
+    class BrokenCredentials:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def refresh(self, request: object) -> None:
+            raise TimeoutError("simulated refresh timeout")
+
+    modules = {
+        "google": types.ModuleType("google"),
+        "google.auth": types.ModuleType("google.auth"),
+        "google.auth.transport": types.ModuleType("google.auth.transport"),
+        "google.auth.transport.requests": types.SimpleNamespace(Request=object),
+        "google.oauth2": types.ModuleType("google.oauth2"),
+        "google.oauth2.credentials": types.SimpleNamespace(Credentials=BrokenCredentials),
+        "google.oauth2.service_account": types.SimpleNamespace(Credentials=object),
+        "googleapiclient": types.ModuleType("googleapiclient"),
+        "googleapiclient.discovery": types.SimpleNamespace(build=lambda *a, **k: None),
+        "googleapiclient.http": types.SimpleNamespace(MediaFileUpload=object),
+    }
+    for module_name in ("google", "google.auth", "google.auth.transport", "google.oauth2", "googleapiclient"):
+        modules[module_name].__path__ = []  # type: ignore[attr-defined]
+    for module_name, module in modules.items():
+        monkeypatch.setitem(sys.modules, module_name, module)
+
+    manager = exp_backup.ExperimentBackupManager(project_root=tmp_path)
+    assert manager.upload_to_gdrive([tmp_path / "missing.zip"]) == []
+    assert "[SKIP]" in capsys.readouterr().out
+
+
+def test_gdrive_upload_swallows_api_http_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Lỗi HTTP từ Drive được cảnh báo, không truyền ngược làm hỏng backup."""
+    import sys
+    import types
+    import src.utils.exp_backup as exp_backup
+
+    monkeypatch.setenv("GDRIVE_OAUTH_TOKEN", "unit-test-token")
+
+    class FakeCredentials:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+    class FakeDriveService:
+        def files(self) -> "FakeDriveService":
+            return self
+
+        def create(self, **kwargs: object) -> "FakeDriveService":
+            return self
+
+        def execute(self) -> None:
+            raise RuntimeError("simulated HTTP 403")
+
+    modules = {
+        "google": types.ModuleType("google"),
+        "google.auth": types.ModuleType("google.auth"),
+        "google.auth.transport": types.ModuleType("google.auth.transport"),
+        "google.auth.transport.requests": types.SimpleNamespace(Request=object),
+        "google.oauth2": types.ModuleType("google.oauth2"),
+        "google.oauth2.credentials": types.SimpleNamespace(Credentials=FakeCredentials),
+        "google.oauth2.service_account": types.SimpleNamespace(Credentials=object),
+        "googleapiclient": types.ModuleType("googleapiclient"),
+        "googleapiclient.discovery": types.SimpleNamespace(
+            build=lambda *args, **kwargs: FakeDriveService()
+        ),
+        "googleapiclient.http": types.SimpleNamespace(MediaFileUpload=object),
+    }
+    for module_name in ("google", "google.auth", "google.auth.transport", "google.oauth2", "googleapiclient"):
+        modules[module_name].__path__ = []  # type: ignore[attr-defined]
+    for module_name, module in modules.items():
+        monkeypatch.setitem(sys.modules, module_name, module)
+
+    source_file = tmp_path / "backup.zip"
+    source_file.write_bytes(b"zip-test")
+    manager = exp_backup.ExperimentBackupManager(project_root=tmp_path)
+    assert manager.upload_to_gdrive([source_file]) == []
+    assert "[SKIP]" in capsys.readouterr().out
+
+
+def test_gdrive_upload_does_not_use_environment_file_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Timeout gate: credential trong .env không bật upload khi process env trống."""
+    import src.utils.exp_backup as exp_backup
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "GDRIVE_OAUTH_TOKEN=env-only-token\n", encoding="utf-8"
+    )
+    for key in (
+        "GDRIVE_CLIENT_ID",
+        "GDRIVE_CLIENT_SECRET",
+        "GDRIVE_REFRESH_TOKEN",
+        "GDRIVE_SERVICE_ACCOUNT_JSON",
+        "GDRIVE_OAUTH_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    manager = exp_backup.ExperimentBackupManager(
+        project_root=tmp_path,
+        mlruns_dir=tmp_path / "mlruns_test",
+        output_dir=tmp_path / "outputs_test",
+        backup_dir=tmp_path / "backups_test",
+    )
+    assert "GDRIVE_OAUTH_TOKEN" not in os.environ
+    assert manager.upload_to_gdrive([]) == []
+    assert "[SKIP] Không tìm thấy Google Drive non-interactive credentials" in capsys.readouterr().out
 
 
 def test_experiment_syncer_compact_mode_logs_single_run_with_epoch_curve_and_manifest(

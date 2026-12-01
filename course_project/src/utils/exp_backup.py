@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -469,7 +470,6 @@ class ExperimentBackupManager:
             gdrive_folder_id (Optional[str]): Folder ID Google Drive đích (mặc định đọc từ `.env`).
         """
         self.project_root = Path(project_root).resolve()
-        load_env_file(self.project_root / ".env")
         self.mlruns_dir = (
             self._resolve_path(mlruns_dir)
             if mlruns_dir is not None
@@ -548,12 +548,19 @@ class ExperimentBackupManager:
 
     def upload_to_gdrive(self, file_paths: List[Path]) -> List[str]:
         """
-        Tải các tệp sao lưu lên thư mục Google Drive đích (`self.gdrive_folder_id`).
+        Tải tệp lên Google Drive chỉ bằng credentials non-interactive đã cấu hình.
 
-        Hỗ trợ tự động nhận diện chứng thực theo thứ tự:
-        1. `google.colab.auth` (khi chạy trên Google Colab).
-        2. Biến môi trường `GDRIVE_SERVICE_ACCOUNT_JSON` / `GDRIVE_OAUTH_TOKEN` (từ `.env` hoặc hệ thống).
-        3. `kaggle_secrets.UserSecretsClient` (khi chạy trên Kaggle).
+        Thứ tự nhận diện credentials không tương tác:
+        1. OAuth refresh token cùng client ID/secret; token được làm mới qua HTTP.
+        2. Service Account JSON dạng chuỗi hoặc đường dẫn tệp JSON.
+        3. Access token trực tiếp.
+
+        Hàm không gọi browser, `google.colab.auth`, `input()` hoặc bất kỳ luồng OAuth
+        tương tác nào. Khi thiếu credentials, thiếu dependency hoặc gặp lỗi API,
+        bản sao lưu cục bộ được giữ nguyên và hàm trả danh sách rỗng.
+
+        Ngoại lệ:
+            Không ném lỗi xác thực/upload ra caller; mọi lỗi được ghi cảnh báo `[SKIP]`.
 
         Tham số:
             file_paths (List[Path]): Danh sách đường dẫn tệp cần tải lên Google Drive.
@@ -562,75 +569,75 @@ class ExperimentBackupManager:
             List[str]: Danh sách File ID đã tải lên thành công trên Google Drive.
         """
         uploaded_ids: List[str] = []
-        try:
-            from googleapiclient.discovery import build  # type: ignore
-            from googleapiclient.http import MediaFileUpload  # type: ignore
-        except Exception as exc:
-            print(f"[WARN] Thiếu thư viện Google Drive API ({exc}); bỏ qua upload tự động.")
-            return uploaded_ids
+        client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
+        client_secret = os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
+        refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip()
+        service_account_json = os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
+        access_token = os.environ.get("GDRIVE_OAUTH_TOKEN", "").strip()
 
-        creds: Any = None
-        drive_service: Any = None
-        try:
-            from google.colab import auth  # type: ignore
-
-            auth.authenticate_user()
-            drive_service = build("drive", "v3")
-        except Exception:
-            drive_service = None
-
-        if drive_service is None:
-            import json
-
-            sa_raw = os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
-            oauth_tok = os.environ.get("GDRIVE_OAUTH_TOKEN", "").strip()
-            if not sa_raw and not oauth_tok:
-                try:
-                    from kaggle_secrets import UserSecretsClient  # type: ignore
-
-                    secrets = UserSecretsClient()
-                    try:
-                        sa_raw = secrets.get_secret("GDRIVE_SERVICE_ACCOUNT_JSON").strip()
-                    except Exception:
-                        sa_raw = ""
-                    if not sa_raw:
-                        try:
-                            oauth_tok = secrets.get_secret("GDRIVE_OAUTH_TOKEN").strip()
-                        except Exception:
-                            oauth_tok = ""
-                except Exception:
-                    pass
-
-            try:
-                if sa_raw:
-                    from google.oauth2 import service_account  # type: ignore
-
-                    creds = service_account.Credentials.from_service_account_info(
-                        json.loads(sa_raw),
-                        scopes=["https://www.googleapis.com/auth/drive.file"],
-                    )
-                elif oauth_tok:
-                    from google.oauth2.credentials import Credentials  # type: ignore
-
-                    creds = Credentials(token=oauth_tok)
-                if creds is not None:
-                    drive_service = build("drive", "v3", credentials=creds)
-            except Exception as exc:
-                print(f"[WARN] Không khởi tạo được chứng thực Google Drive ({exc}).")
-                return uploaded_ids
-
-        if drive_service is None:
+        has_refresh_credentials = bool(client_id and client_secret and refresh_token)
+        has_service_account = bool(service_account_json)
+        has_access_token = bool(access_token)
+        if not (has_refresh_credentials or has_service_account or has_access_token):
             print(
-                "[WARN] Chưa có thông tin xác thực Google Drive; "
-                "bản sao lưu vẫn an toàn ở ổ đĩa cục bộ."
+                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
+                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ."
             )
             return uploaded_ids
 
-        for fp in file_paths:
-            if not fp.exists():
-                continue
-            mime = "application/zip" if fp.suffix == ".zip" else "text/csv"
-            try:
+        try:
+            from googleapiclient.discovery import build  # type: ignore
+            from googleapiclient.http import MediaFileUpload  # type: ignore
+            from google.auth.transport.requests import Request  # type: ignore
+            from google.oauth2.credentials import Credentials  # type: ignore
+            from google.oauth2 import service_account  # type: ignore
+        except Exception as exc:
+            print(
+                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
+                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ. "
+                f"Thư viện Google Drive không khả dụng ({type(exc).__name__})."
+            )
+            return uploaded_ids
+
+        try:
+            scopes = ["https://www.googleapis.com/auth/drive.file"]
+            if has_refresh_credentials:
+                creds = Credentials(
+                    token=None,
+                    refresh_token=refresh_token,
+                    token_uri="https://oauth2.googleapis.com/token",
+                    client_id=client_id,
+                    client_secret=client_secret,
+                    scopes=scopes,
+                )
+                creds.refresh(Request())
+            elif has_service_account:
+                service_account_path = Path(service_account_json).expanduser()
+                if service_account_json.lstrip().startswith("{"):
+                    service_account_info = json.loads(service_account_json)
+                    if not isinstance(service_account_info, dict):
+                        raise ValueError("Service Account JSON phải là một object JSON.")
+                    creds = service_account.Credentials.from_service_account_info(
+                        service_account_info, scopes=scopes
+                    )
+                elif service_account_path.suffix.lower() == ".json" and service_account_path.is_file():
+                    creds = service_account.Credentials.from_service_account_file(
+                        str(service_account_path), scopes=scopes
+                    )
+                else:
+                    raise FileNotFoundError(
+                        "GDRIVE_SERVICE_ACCOUNT_JSON phải là JSON hợp lệ "
+                        "hoặc đường dẫn tới tệp .json tồn tại."
+                    )
+                creds.refresh(Request())
+            else:
+                creds = Credentials(token=access_token, scopes=scopes)
+
+            drive_service = build("drive", "v3", credentials=creds, cache_discovery=False)
+            for fp in file_paths:
+                if not fp.exists():
+                    continue
+                mime = "application/zip" if fp.suffix == ".zip" else "text/csv"
                 meta = {"name": fp.name, "parents": [self.gdrive_folder_id]}
                 media = MediaFileUpload(str(fp), mimetype=mime, resumable=True)
                 created = (
@@ -644,8 +651,12 @@ class ExperimentBackupManager:
                     f"[GDRIVE API] Đã upload {fp.name} -> file_id={fid} "
                     f"vào folder {self.gdrive_folder_id}"
                 )
-            except Exception as exc:
-                print(f"[WARN] Lỗi upload {fp.name} lên Google Drive ({exc}).")
+        except Exception as exc:
+            print(
+                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
+                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ. "
+                f"Refresh/upload không thành công ({type(exc).__name__})."
+            )
         return uploaded_ids
 
 
