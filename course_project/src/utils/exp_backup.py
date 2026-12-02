@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -156,6 +155,27 @@ class MLflowLogExporter:
         "Source Name",
         "Status",
     ]
+    RECOVERY_COLUMNS: List[str] = [
+        "params.horizon",
+        "params.in_features",
+        "params.mode",
+        "params.model",
+        "params.seed",
+        "params.stage",
+        "params.station",
+        "metrics.best_val_score",
+        "metrics.dev_mse",
+        "metrics.test_mae",
+        "metrics.test_mse",
+        "metrics.test_rmse",
+        "metrics.train_dev_mse",
+        "metrics.train_mse",
+        "tags.horizon",
+        "tags.mlflow.source.name",
+        "tags.model",
+        "tags.recovery_source",
+        "tags.seed",
+    ]
     _STATUS_MAP: Dict[int, str] = {
         1: "RUNNING",
         2: "SCHEDULED",
@@ -177,8 +197,10 @@ class MLflowLogExporter:
 
     @staticmethod
     def _normalize_tracking_uri(uri: str) -> Path:
-        """Chuẩn hóa `MLFLOW_TRACKING_URI` (hỗ trợ `file://`, `file:///`, `sqlite:///`) sang `Path`."""
+        """Chuẩn hóa URI lưu trữ cục bộ `file://` hoặc `sqlite:///` sang `Path`."""
         cleaned = uri.strip()
+        if cleaned.startswith(("https://", "http://")):
+            return Path(cleaned)
         if cleaned.startswith("sqlite:///"):
             cleaned = cleaned[len("sqlite:///") :]
         elif cleaned.startswith("file:///"):
@@ -195,7 +217,7 @@ class MLflowLogExporter:
         """Kiểm tra ứng viên có chứa ít nhất 1 run MLflow hợp lệ (file-store hoặc SQLite) không."""
         if not candidate.exists():
             return False
-        if candidate.is_file() and candidate.suffix == ".db":
+        if candidate.is_file() and candidate.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
             return True
         if (candidate / "mlflow.db").exists():
             return True
@@ -210,10 +232,12 @@ class MLflowLogExporter:
         candidates: List[Path] = []
         if mlruns_dir is not None:
             candidates.append(self._normalize_tracking_uri(str(mlruns_dir)))
-
-        env_uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
-        if env_uri:
-            candidates.append(self._normalize_tracking_uri(env_uri))
+        else:
+            env_uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+            if env_uri:
+                normalized_uri = self._normalize_tracking_uri(env_uri)
+                if not str(normalized_uri).startswith(("http://", "https://")):
+                    candidates.append(normalized_uri)
 
         candidates.extend(
             [
@@ -223,15 +247,82 @@ class MLflowLogExporter:
                 Path("/kaggle/working/mlruns"),
             ]
         )
-        outputs_root = Path("outputs")
-        if outputs_root.exists():
-            for extracted in sorted(outputs_root.glob("extracted_backup_*"), reverse=True):
-                candidates.append(extracted / "mlruns")
-
         for cand in candidates:
             if self._has_mlflow_runs(cand):
                 return cand
         return candidates[0] if candidates else Path("mlruns")
+
+    @staticmethod
+    def _csv_row_value(record: pd.Series, *names: str, default: Any = "") -> Any:
+        """Lấy giá trị đầu tiên không rỗng trong các tên cột tương thích."""
+        for name in names:
+            if name in record and pd.notna(record[name]) and str(record[name]).strip():
+                return record[name]
+        return default
+
+    def _collect_from_csv_reports(self) -> pd.DataFrame:
+        """Tái tạo run từ CSV thực nghiệm khi file-store MLflow không có run."""
+        rows: List[Dict[str, Any]] = []
+        roots = [Path("outputs/logs"), Path("outputs/ablation"), Path("outputs/reports")]
+        patterns = (
+            "global_pretrain_runs_*.csv",
+            "before_vs_after_by_station_*.csv",
+            "ablation*.csv",
+        )
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        for root in roots:
+            for pattern in patterns:
+                for csv_path in sorted(root.glob(pattern)):
+                    try:
+                        frame = pd.read_csv(csv_path)
+                    except (OSError, ValueError, pd.errors.ParserError):
+                        continue
+                    for index, record in frame.iterrows():
+                        model = self._csv_row_value(record, "model", "model_name")
+                        horizon = self._csv_row_value(record, "horizon")
+                        seed = self._csv_row_value(record, "seed", default=42)
+                        station = self._csv_row_value(record, "station", default="ALL_12_STATIONS")
+                        stage = (
+                            "pretrain" if "global_pretrain_runs_" in csv_path.name
+                            else "finetune" if "before_vs_after_by_station_" in csv_path.name
+                            else "ablation"
+                        )
+                        mode = self._csv_row_value(record, "mode", default="multivariate")
+                        metrics = {
+                            "metrics.best_val_score": self._csv_row_value(
+                                record, "best_val_score", "best_dev_loss", "after_dev_mse", "dev_mse"
+                            ),
+                            "metrics.dev_mse": self._csv_row_value(record, "dev_mse", "after_dev_mse"),
+                            "metrics.test_mae": self._csv_row_value(record, "test_mae", "after_test_mae"),
+                            "metrics.test_mse": self._csv_row_value(record, "test_mse", "after_test_mse"),
+                            "metrics.test_rmse": self._csv_row_value(record, "test_rmse", "after_test_rmse"),
+                            "metrics.train_dev_mse": self._csv_row_value(record, "train_dev_mse", "after_train_dev_mse"),
+                            "metrics.train_mse": self._csv_row_value(record, "train_mse", "after_train_mse"),
+                        }
+                        run_name = f"{stage}_{model}_{station}_H{horizon}_seed{seed}"
+                        run_id = f"csv-{csv_path.stem}-{index}"
+                        rows.append({
+                            "Start Time": timestamp,
+                            "Duration": "",
+                            "Run ID": run_id,
+                            "Name": run_name,
+                            "Source Name": csv_path.name,
+                            "Status": "FINISHED",
+                            "params.horizon": horizon,
+                            "params.in_features": self._csv_row_value(record, "in_features"),
+                            "params.mode": mode,
+                            "params.model": model,
+                            "params.seed": seed,
+                            "params.stage": stage,
+                            "params.station": station,
+                            **metrics,
+                            "tags.horizon": str(horizon),
+                            "tags.mlflow.source.name": csv_path.name,
+                            "tags.model": str(model),
+                            "tags.recovery_source": str(csv_path),
+                            "tags.seed": str(seed),
+                        })
+        return pd.DataFrame(rows, columns=self.BASE_COLUMNS + self.RECOVERY_COLUMNS)
 
     @staticmethod
     def _format_timestamp_ms(ts_ms: Any) -> str:
@@ -360,11 +451,13 @@ class MLflowLogExporter:
             `Source Name`, `Status`, `params.*`, `metrics.*`, `tags.*`.
         """
         if not self.mlruns_dir.exists():
-            return pd.DataFrame(columns=self.BASE_COLUMNS)
+            return self._collect_from_csv_reports()
         if self.mlruns_dir.is_file() and self.mlruns_dir.suffix == ".db":
-            return self._collect_from_sqlite(self.mlruns_dir)
+            frame = self._collect_from_sqlite(self.mlruns_dir)
+            return frame if not frame.empty else self._collect_from_csv_reports()
         if (self.mlruns_dir / "mlflow.db").exists() and not list(self.mlruns_dir.glob("*/*/meta.yaml")):
-            return self._collect_from_sqlite(self.mlruns_dir / "mlflow.db")
+            frame = self._collect_from_sqlite(self.mlruns_dir / "mlflow.db")
+            return frame if not frame.empty else self._collect_from_csv_reports()
 
         rows: List[Dict[str, Any]] = []
         param_cols: set[str] = set()
@@ -419,7 +512,7 @@ class MLflowLogExporter:
             + sorted(tag_cols)
         )
         if not rows:
-            return pd.DataFrame(columns=ordered_cols)
+            return self._collect_from_csv_reports()
         df = pd.DataFrame(rows)
         for col in ordered_cols:
             if col not in df.columns:
@@ -439,6 +532,10 @@ class MLflowLogExporter:
         out_path = Path(csv_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         df = self.collect_runs()
+        for column in self.RECOVERY_COLUMNS:
+            if column not in df.columns:
+                df[column] = ""
+        df = df[self.BASE_COLUMNS + [c for c in df.columns if c not in self.BASE_COLUMNS]]
         df.to_csv(out_path, index=False, encoding="utf-8")
         print(f"[EXPORTED] Đã xuất {len(df)} MLflow runs ra: {out_path}")
         return out_path
@@ -477,9 +574,7 @@ class ExperimentBackupManager:
         )
         self.output_dir = self._resolve_path(output_dir)
         self.backup_dir = self._resolve_path(backup_dir)
-        self.gdrive_folder_id = gdrive_folder_id or os.environ.get(
-            "GDRIVE_BACKUP_FOLDER_ID", "1AaKHRC-_WUQ5eZSdY9nRcINfQkfcefJL"
-        )
+        self.gdrive_folder_id = gdrive_folder_id or ""
 
     def _resolve_path(self, target: str | Path) -> Path:
         """Chuẩn hóa đường dẫn tương đối dựa trên `project_root`."""
@@ -548,116 +643,17 @@ class ExperimentBackupManager:
 
     def upload_to_gdrive(self, file_paths: List[Path]) -> List[str]:
         """
-        Tải tệp lên Google Drive chỉ bằng credentials non-interactive đã cấu hình.
-
-        Thứ tự nhận diện credentials không tương tác:
-        1. OAuth refresh token cùng client ID/secret; token được làm mới qua HTTP.
-        2. Service Account JSON dạng chuỗi hoặc đường dẫn tệp JSON.
-        3. Access token trực tiếp.
-
-        Hàm không gọi browser, `google.colab.auth`, `input()` hoặc bất kỳ luồng OAuth
-        tương tác nào. Khi thiếu credentials, thiếu dependency hoặc gặp lỗi API,
-        bản sao lưu cục bộ được giữ nguyên và hàm trả danh sách rỗng.
-
-        Ngoại lệ:
-            Không ném lỗi xác thực/upload ra caller; mọi lỗi được ghi cảnh báo `[SKIP]`.
+        Tương thích ngược với API cũ nhưng luôn vô hiệu hóa upload Google Drive.
 
         Tham số:
-            file_paths (List[Path]): Danh sách đường dẫn tệp cần tải lên Google Drive.
+            file_paths (List[Path]): Tham số cũ, không được sử dụng.
 
         Trả về:
-            List[str]: Danh sách File ID đã tải lên thành công trên Google Drive.
+            List[str]: Danh sách rỗng; không có kết nối mạng hoặc xác thực nào được gọi.
         """
-        uploaded_ids: List[str] = []
-        client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
-        client_secret = os.environ.get("GDRIVE_CLIENT_SECRET", "").strip()
-        refresh_token = os.environ.get("GDRIVE_REFRESH_TOKEN", "").strip()
-        service_account_json = os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
-        access_token = os.environ.get("GDRIVE_OAUTH_TOKEN", "").strip()
-
-        has_refresh_credentials = bool(client_id and client_secret and refresh_token)
-        has_service_account = bool(service_account_json)
-        has_access_token = bool(access_token)
-        if not (has_refresh_credentials or has_service_account or has_access_token):
-            print(
-                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
-                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ."
-            )
-            return uploaded_ids
-
-        try:
-            from googleapiclient.discovery import build  # type: ignore
-            from googleapiclient.http import MediaFileUpload  # type: ignore
-            from google.auth.transport.requests import Request  # type: ignore
-            from google.oauth2.credentials import Credentials  # type: ignore
-            from google.oauth2 import service_account  # type: ignore
-        except Exception as exc:
-            print(
-                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
-                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ. "
-                f"Thư viện Google Drive không khả dụng ({type(exc).__name__})."
-            )
-            return uploaded_ids
-
-        try:
-            scopes = ["https://www.googleapis.com/auth/drive.file"]
-            if has_refresh_credentials:
-                creds = Credentials(
-                    token=None,
-                    refresh_token=refresh_token,
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=client_id,
-                    client_secret=client_secret,
-                    scopes=scopes,
-                )
-                creds.refresh(Request())
-            elif has_service_account:
-                service_account_path = Path(service_account_json).expanduser()
-                if service_account_json.lstrip().startswith("{"):
-                    service_account_info = json.loads(service_account_json)
-                    if not isinstance(service_account_info, dict):
-                        raise ValueError("Service Account JSON phải là một object JSON.")
-                    creds = service_account.Credentials.from_service_account_info(
-                        service_account_info, scopes=scopes
-                    )
-                elif service_account_path.suffix.lower() == ".json" and service_account_path.is_file():
-                    creds = service_account.Credentials.from_service_account_file(
-                        str(service_account_path), scopes=scopes
-                    )
-                else:
-                    raise FileNotFoundError(
-                        "GDRIVE_SERVICE_ACCOUNT_JSON phải là JSON hợp lệ "
-                        "hoặc đường dẫn tới tệp .json tồn tại."
-                    )
-                creds.refresh(Request())
-            else:
-                creds = Credentials(token=access_token, scopes=scopes)
-
-            drive_service = build("drive", "v3", credentials=creds, cache_discovery=False)
-            for fp in file_paths:
-                if not fp.exists():
-                    continue
-                mime = "application/zip" if fp.suffix == ".zip" else "text/csv"
-                meta = {"name": fp.name, "parents": [self.gdrive_folder_id]}
-                media = MediaFileUpload(str(fp), mimetype=mime, resumable=True)
-                created = (
-                    drive_service.files()
-                    .create(body=meta, media_body=media, fields="id")
-                    .execute()
-                )
-                fid = str(created.get("id", ""))
-                uploaded_ids.append(fid)
-                print(
-                    f"[GDRIVE API] Đã upload {fp.name} -> file_id={fid} "
-                    f"vào folder {self.gdrive_folder_id}"
-                )
-        except Exception as exc:
-            print(
-                "[SKIP] Không tìm thấy Google Drive non-interactive credentials; "
-                "bỏ qua upload tự động và giữ nguyên gói .zip cục bộ. "
-                f"Refresh/upload không thành công ({type(exc).__name__})."
-            )
-        return uploaded_ids
+        del file_paths
+        print("[SKIP] Kết nối Google Drive đang tạm tắt; chỉ lưu gói sao lưu .zip cục bộ.")
+        return []
 
 
 def parse_args() -> argparse.Namespace:
@@ -678,7 +674,7 @@ def parse_args() -> argparse.Namespace:
         "--gdrive-folder-id",
         type=str,
         default=None,
-        help="Google Drive Folder ID đích (mặc định đọc từ GDRIVE_BACKUP_FOLDER_ID trong .env).",
+        help="Tham số tương thích ngược; không kết nối Google Drive.",
     )
     parser.add_argument(
         "--include-checkpoints",
@@ -699,13 +695,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--upload-gdrive",
         action="store_true",
-        help="Tự động tải gói zip và mlflow_runs_export.csv lên Google Drive sau khi đóng gói.",
+        help="Tham số tương thích ngược; yêu cầu upload sẽ bị bỏ qua an toàn.",
     )
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.upload_gdrive:
+        print("[SKIP] Kết nối Google Drive đang tạm tắt; chỉ lưu gói sao lưu .zip cục bộ.")
+        raise SystemExit(0)
     manager = ExperimentBackupManager(
         project_root=args.project_root,
         mlruns_dir=args.mlruns_dir,
@@ -719,7 +718,4 @@ if __name__ == "__main__":
         export_mlflow_csv=True,
         filename_prefix=args.prefix,
     )
-    if args.upload_gdrive:
-        csv_out = manager.output_dir / "mlflow_runs_export.csv"
-        manager.upload_to_gdrive([zip_out, csv_out])
 
