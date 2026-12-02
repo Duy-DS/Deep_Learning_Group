@@ -199,6 +199,97 @@ class MLflowRecoveryExporter:
             extracted_dir (str | Path): Thư mục chứa dữ liệu giải nén (`mlruns/`, `outputs/`).
         """
         self.extracted_dir = Path(extracted_dir)
+        self._pretrain_dev_metrics: Dict[tuple[str, str, str], List[float]] = {}
+
+    @staticmethod
+    def _first_value(record: pd.Series, *column_names: str, default: Any = "") -> Any:
+        """Lấy giá trị đầu tiên tồn tại và không rỗng trong các cột tương thích."""
+        for column in column_names:
+            if column not in record:
+                continue
+            value = record[column]
+            if pd.notna(value) and str(value).strip():
+                return value
+        return default
+
+    @classmethod
+    def _as_float(cls, value: Any) -> Optional[float]:
+        """Chuyển giá trị CSV thành số thực, lấy trung bình từ dạng `mean ± std`."""
+        try:
+            normalized = str(value).strip().replace("−", "-")
+            if "±" in normalized:
+                normalized = normalized.split("±", 1)[0].strip()
+            result = float(normalized)
+        except (TypeError, ValueError):
+            return None
+        return result if pd.notna(result) else None
+
+    def _load_pretrain_dev_metrics(self, reports_dir: Path) -> None:
+        """Lập chỉ mục trung bình `dev_mse` theo mô hình, chế độ và horizon."""
+        for csv_path in sorted(reports_dir.glob("global_pretrain_runs_*.csv")):
+            try:
+                frame = pd.read_csv(csv_path)
+            except (OSError, ValueError, pd.errors.ParserError):
+                continue
+            for _, record in frame.iterrows():
+                model = str(self._first_value(record, "model", default="")).strip()
+                mode = str(self._first_value(record, "mode", default="multivariate")).strip()
+                horizon = str(self._first_value(record, "horizon", default="")).strip()
+                dev_mse = self._as_float(self._first_value(record, "dev_mse"))
+                if model and horizon and dev_mse is not None:
+                    self._pretrain_dev_metrics.setdefault((model, mode, horizon), []).append(dev_mse)
+
+    def _resolve_dev_mse(self, model: str, mode: str, horizon: Any) -> Any:
+        """Tra cứu dev MSE pre-train phù hợp làm đại diện cho hàng ablation."""
+        values = self._pretrain_dev_metrics.get((model, mode, str(horizon)))
+        return sum(values) / len(values) if values else ""
+
+    @staticmethod
+    def print_pretrain_finetune_test_comparison(recovered: pd.DataFrame) -> pd.DataFrame:
+        """In bảng MSE/MAE test trung bình pre-train và fine-tune theo model, horizon."""
+        required = {"params.stage", "params.model", "params.horizon", "metrics.test_mse", "metrics.test_mae"}
+        if not required.issubset(recovered.columns):
+            print("[COMPARISON] Thiếu cột test metrics; bỏ qua bảng đối chiếu.")
+            return pd.DataFrame()
+
+        frame = recovered.copy()
+        frame["params.horizon"] = pd.to_numeric(frame["params.horizon"], errors="coerce")
+        for column in ("metrics.test_mse", "metrics.test_mae"):
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        frame = frame[
+            frame["params.stage"].isin(["pretrain", "finetune"])
+            & frame["params.horizon"].isin([24, 48, 96, 192])
+        ]
+        summary = (
+            frame.groupby(["params.model", "params.horizon", "params.stage"], dropna=False)[
+                ["metrics.test_mse", "metrics.test_mae"]
+            ]
+            .mean()
+            .unstack("params.stage")
+        )
+        output_rows: List[Dict[str, Any]] = []
+        for (model, horizon), values in summary.iterrows():
+            pre_mse = values.get(("metrics.test_mse", "pretrain"), float("nan"))
+            ft_mse = values.get(("metrics.test_mse", "finetune"), float("nan"))
+            pre_mae = values.get(("metrics.test_mae", "pretrain"), float("nan"))
+            ft_mae = values.get(("metrics.test_mae", "finetune"), float("nan"))
+            output_rows.append(
+                {
+                    "Model": model,
+                    "Horizon": int(horizon),
+                    "Pre-train Test MSE (mean seeds)": pre_mse,
+                    "Fine-tune Test MSE (mean 12 stations)": ft_mse,
+                    "Pre-train Test MAE (mean seeds)": pre_mae,
+                    "Fine-tune Test MAE (mean 12 stations)": ft_mae,
+                }
+            )
+        comparison = pd.DataFrame(output_rows).sort_values(["Model", "Horizon"]).reset_index(drop=True)
+        print("[COMPARISON] Pre-train vs Fine-tune trên tập Test (mean seeds / mean stations):")
+        if comparison.empty:
+            print("Không có cặp pre-train/fine-tune đủ dữ liệu để so sánh.")
+        else:
+            print(comparison.to_string(index=False, float_format=lambda value: f"{value:.6f}"))
+        return comparison
 
     @staticmethod
     def _synthetic_run_id(seed_text: str) -> str:
@@ -214,6 +305,8 @@ class MLflowRecoveryExporter:
         outputs_dir = self.extracted_dir / "outputs"
         reports_dir = outputs_dir / "reports"
         fallback_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if reports_dir.exists():
+            self._load_pretrain_dev_metrics(reports_dir)
 
         if reports_dir.exists():
             # 1. Phục hồi các run Pre-training (đa mô hình, đa horizon, đa seed)
@@ -267,14 +360,37 @@ class MLflowRecoveryExporter:
                 except Exception:
                     continue
                 for idx, rec in df.iterrows():
-                    model = str(rec.get("model", ""))
-                    station = str(rec.get("station", ""))
-                    mode = str(rec.get("mode", "multivariate"))
-                    horizon = rec.get("horizon", "")
+                    model = str(self._first_value(rec, "model", "model_name", default=""))
+                    station = str(self._first_value(rec, "station", "station_id", default=""))
+                    mode = str(self._first_value(rec, "mode", default="multivariate"))
+                    horizon = self._first_value(rec, "horizon")
                     seed = rec.get("seed", 42)
                     run_name = f"finetune_{model}_{station}_{mode}_H{horizon}_seed{seed}"
                     dur = rec.get("finetune_time_sec", "")
                     dur_str = f"{float(dur):.1f}s" if pd.notna(dur) and dur != "" else ""
+                    before_test_mse = self._first_value(
+                        rec, "pre_test_mse", "before_test_mse", "before_mse"
+                    )
+                    after_test_mse = self._first_value(
+                        rec, "ft_test_mse", "after_test_mse", "after_mse"
+                    )
+                    before_test_mae = self._first_value(
+                        rec, "pre_test_mae", "before_test_mae", "before_mae"
+                    )
+                    after_test_mae = self._first_value(
+                        rec, "ft_test_mae", "after_test_mae", "after_mae"
+                    )
+                    test_mse_value = self._as_float(after_test_mse)
+                    test_rmse = self._first_value(rec, "ft_test_rmse", "after_test_rmse", "after_rmse")
+                    if (not str(test_rmse).strip() or pd.isna(test_rmse)) and test_mse_value is not None:
+                        test_rmse = test_mse_value**0.5
+                    before_mse_value = self._as_float(before_test_mse)
+                    after_mse_value = test_mse_value
+                    delta_test_mse = (
+                        after_mse_value - before_mse_value
+                        if after_mse_value is not None and before_mse_value is not None
+                        else ""
+                    )
                     rows.append(
                         {
                             "Start Time": fallback_ts,
@@ -290,13 +406,16 @@ class MLflowRecoveryExporter:
                             "params.seed": seed,
                             "params.station": station,
                             "params.in_features": "",
-                            "metrics.train_mse": rec.get("after_train_mse", ""),
-                            "metrics.train_dev_mse": rec.get("after_train_dev_mse", ""),
-                            "metrics.dev_mse": rec.get("after_dev_mse", ""),
-                            "metrics.test_mse": rec.get("after_test_mse", ""),
-                            "metrics.test_rmse": rec.get("after_test_rmse", ""),
-                            "metrics.test_mae": rec.get("after_test_mae", ""),
-                            "metrics.best_val_score": rec.get("after_test_mse", ""),
+                            "metrics.train_mse": self._first_value(rec, "after_train_mse"),
+                            "metrics.train_dev_mse": self._first_value(rec, "after_train_dev_mse"),
+                            "metrics.dev_mse": self._first_value(rec, "after_dev_mse", "ft_dev_mse"),
+                            "metrics.test_mse": after_test_mse,
+                            "metrics.test_rmse": test_rmse,
+                            "metrics.test_mae": after_test_mae,
+                            "metrics.pre_test_mse": before_test_mse,
+                            "metrics.pre_test_mae": before_test_mae,
+                            "metrics.delta_test_mse": delta_test_mse,
+                            "metrics.best_val_score": self._first_value(rec, "after_dev_mse", "ft_dev_mse"),
                             "tags.mlflow.source.name": "fine_tune.py",
                             "tags.recovery_source": csv_p.name,
                             "tags.model": model,
@@ -305,7 +424,95 @@ class MLflowRecoveryExporter:
                         }
                     )
 
-        # 3. Nếu chưa có trong reports/, quét trực tiếp outputs/logs/
+        # 3. Khôi phục các bảng Ablation có cấu trúc nhận diện được.
+        ablation_dir = outputs_dir / "ablation"
+        if ablation_dir.exists():
+            for csv_path in sorted(ablation_dir.glob("ablation*.csv")):
+                try:
+                    frame = pd.read_csv(csv_path)
+                except Exception:
+                    continue
+                for idx, rec in frame.iterrows():
+                    model = str(self._first_value(rec, "model", "model_name", default="")).strip()
+                    horizon = self._first_value(rec, "horizon")
+                    seed = self._first_value(rec, "seed")
+                    filename = csv_path.name.lower()
+                    is_ablation1 = filename.startswith("ablation1_")
+                    is_ablation2 = filename.startswith("ablation2_")
+                    is_ablation3 = filename.startswith("ablation3_")
+                    if is_ablation1:
+                        configs = [
+                            ("multivariate", "multivariate_mse", "multivariate_mae"),
+                            ("univariate", "univariate_mse", "univariate_mae"),
+                        ]
+                    elif is_ablation2:
+                        configs = [("multivariate", "mse_mean", "mae_mean")]
+                    elif is_ablation3:
+                        configs = [
+                            ("informer", "probsparse_mse", "probsparse_mae"),
+                            ("informer_full", "full_attn_mse", "full_attn_mae"),
+                        ]
+                    else:
+                        continue
+                    for config_model, mse_column, mae_column in configs:
+                        mode = "multivariate" if is_ablation3 else (
+                            "multivariate" if is_ablation2 else config_model
+                        )
+                        row_model = config_model if is_ablation3 else model
+                        dev_lookup_model = config_model if is_ablation3 else model
+                        dev_mse = self._resolve_dev_mse(dev_lookup_model, mode, horizon)
+                        comparison = (
+                            "multivariate_vs_univariate" if is_ablation1
+                            else "multi_horizon" if is_ablation2
+                            else "probsparse_vs_full"
+                        )
+                        raw_mse = self._first_value(rec, mse_column)
+                        raw_mae = self._first_value(rec, mae_column)
+                        test_mse = self._as_float(raw_mse)
+                        test_mae = self._as_float(raw_mae)
+                        if is_ablation1:
+                            rmse_column = f"{mode}_rmse"
+                        elif is_ablation3:
+                            rmse_column = "probsparse_rmse" if row_model == "informer" else "full_attn_rmse"
+                        else:
+                            rmse_column = "rmse_mean"
+                        test_rmse = self._first_value(rec, rmse_column)
+                        if (not str(test_rmse).strip() or pd.isna(test_rmse)) and test_mse is not None:
+                            test_rmse = test_mse**0.5
+                        rows.append(
+                            {
+                                "Start Time": fallback_ts,
+                                "Duration": "",
+                                "Run ID": self._synthetic_run_id(
+                                    f"{csv_path.name}:{idx}:{mode}:{row_model}"
+                                ),
+                                "Name": f"ablation_{comparison}_{row_model}_{mode}_H{horizon}",
+                                "Source Name": csv_path.name,
+                                "Status": "FINISHED",
+                                "params.stage": "ablation",
+                                "params.model": row_model,
+                                "params.mode": mode,
+                                "params.horizon": horizon,
+                                "params.seed": seed,
+                                "params.station": rec.get("station", ""),
+                                "params.in_features": rec.get("in_features", ""),
+                                "params.ablation_comparison": comparison,
+                                "metrics.best_val_score": dev_mse,
+                                "metrics.dev_mse": dev_mse,
+                                "metrics.test_mae": test_mae if test_mae is not None else "",
+                                "metrics.test_mse": test_mse if test_mse is not None else "",
+                                "metrics.test_rmse": test_rmse,
+                                "metrics.train_dev_mse": rec.get("train_dev_mse", ""),
+                                "metrics.train_mse": rec.get("train_mse", ""),
+                                "tags.mlflow.source.name": csv_path.name,
+                                "tags.recovery_source": csv_path.name,
+                                "tags.model": row_model,
+                                "tags.horizon": str(horizon),
+                                "tags.seed": str(seed),
+                            }
+                        )
+
+        # 4. Nhật ký epoch được dùng làm fallback cuối khi CSV báo cáo không có dữ liệu.
         if not rows and (outputs_dir / "logs").exists():
             for log_csv in sorted((outputs_dir / "logs").glob("*.csv")):
                 try:
@@ -315,35 +522,33 @@ class MLflowRecoveryExporter:
                 if df_l.empty:
                     continue
                 last_row = df_l.iloc[-1]
-                rows.append(
-                    {
-                        "Start Time": fallback_ts,
-                        "Duration": "",
-                        "Run ID": self._synthetic_run_id(log_csv.name),
-                        "Name": log_csv.stem,
-                        "Source Name": log_csv.name,
-                        "Status": "FINISHED",
-                        "params.stage": "log_recovery",
-                        "params.model": "",
-                        "params.mode": "",
-                        "params.horizon": "",
-                        "params.seed": "",
-                        "params.station": "",
-                        "params.in_features": "",
-                        "metrics.train_mse": last_row.get("train_loss", ""),
-                        "metrics.train_dev_mse": last_row.get("train_dev_mse", ""),
-                        "metrics.dev_mse": last_row.get("dev_mse", ""),
-                        "metrics.test_mse": "",
-                        "metrics.test_rmse": "",
-                        "metrics.test_mae": "",
-                        "metrics.best_val_score": last_row.get("val_score", ""),
-                        "tags.mlflow.source.name": log_csv.name,
-                        "tags.recovery_source": log_csv.name,
-                        "tags.model": "",
-                        "tags.horizon": "",
-                        "tags.seed": "",
-                    }
-                )
+                rows.append({
+                    "Start Time": fallback_ts,
+                    "Duration": "",
+                    "Run ID": self._synthetic_run_id(log_csv.name),
+                    "Name": log_csv.stem,
+                    "Source Name": log_csv.name,
+                    "Status": "FINISHED",
+                    "params.stage": "log_recovery",
+                    "params.model": "",
+                    "params.mode": "",
+                    "params.horizon": "",
+                    "params.seed": "",
+                    "params.station": "",
+                    "params.in_features": "",
+                    "metrics.train_mse": last_row.get("train_loss", ""),
+                    "metrics.train_dev_mse": last_row.get("train_dev_mse", ""),
+                    "metrics.dev_mse": last_row.get("dev_mse", ""),
+                    "metrics.test_mse": "",
+                    "metrics.test_rmse": "",
+                    "metrics.test_mae": "",
+                    "metrics.best_val_score": last_row.get("val_score", ""),
+                    "tags.mlflow.source.name": log_csv.name,
+                    "tags.recovery_source": log_csv.name,
+                    "tags.model": "",
+                    "tags.horizon": "",
+                    "tags.seed": "",
+                })
 
         if not rows:
             return pd.DataFrame(columns=MLflowLogExporter.BASE_COLUMNS)
@@ -377,6 +582,12 @@ class MLflowRecoveryExporter:
             df = self._recover_from_csv_reports()
             source_kind = "CSV báo cáo (outputs/reports & logs)"
 
+        required_columns = MLflowLogExporter.BASE_COLUMNS + MLflowLogExporter.RECOVERY_COLUMNS
+        for column in required_columns:
+            if column not in df.columns:
+                df[column] = ""
+        df = df[required_columns + [column for column in df.columns if column not in required_columns]]
+
         out_path = Path(output_csv)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out_path, index=False, encoding="utf-8")
@@ -396,16 +607,17 @@ class MLflowRecoveryExporter:
         return df
 
 
-def _find_latest_backup_zip(outputs_dir: Path) -> Path:
-    """Tìm tệp `dl_pm25_bj_backup_*.zip` mới nhất trong `outputs/` hoặc `backups/`."""
-    candidates = list(outputs_dir.glob("dl_pm25_bj_backup_*.zip")) + list(
-        Path("backups").glob("dl_pm25_bj_backup_*.zip")
-    )
+def _find_latest_backup_zip(project_root: Path) -> Path:
+    """Tìm gói ZIP mới nhất trong các thư mục sao lưu được hỗ trợ."""
+    candidates: List[Path] = []
+    for folder in (project_root / "outputs", project_root / "backups", project_root.parent / "backups", project_root.parent):
+        if folder.exists():
+            candidates.extend(folder.glob("*.zip"))
     if not candidates:
         raise FileNotFoundError(
-            "Không tìm thấy tệp dl_pm25_bj_backup_*.zip trong outputs/ hoặc backups/."
+            "Không tìm thấy gói .zip trong outputs/, backups/ hoặc thư mục gốc."
         )
-    return sorted(candidates)[-1]
+    return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
 def parse_args() -> argparse.Namespace:
@@ -428,8 +640,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-csv",
         type=Path,
-        default=Path("outputs/mlflow_runs_export.csv"),
-        help="Đường dẫn xuất tệp mlflow_runs_export.csv.",
+        default=None,
+        help="Đường dẫn xuất CSV (mặc định tạo mlflow_runs_export_[YYMMDD]_[HHMM].csv).",
     )
     parser.add_argument(
         "--merge-to-outputs",
@@ -442,7 +654,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     """Điểm vào chính thực thi 3 bước: Kiểm tra -> Giải nén -> Khôi phục CSV MLflow."""
     args = parse_args()
-    zip_path = args.zip_path or _find_latest_backup_zip(Path("outputs"))
+    project_root = PROJECT_ROOT
+    zip_path = args.zip_path or _find_latest_backup_zip(project_root)
+    if not zip_path.is_absolute():
+        zip_path = (Path.cwd() / zip_path).resolve()
 
     inspector = BackupInspector(zip_path)
     report = inspector.inspect()
@@ -461,21 +676,32 @@ def main() -> None:
     print("=" * 72)
 
     if args.extract_dir is not None:
-        extract_dir = args.extract_dir
+        extract_dir = args.extract_dir if args.extract_dir.is_absolute() else project_root / args.extract_dir
     else:
-        stem_tag = zip_path.stem.replace("dl_pm25_bj_backup_", "")
-        extract_dir = Path("outputs") / f"extracted_backup_{stem_tag}"
+        stem_tag = datetime.now().strftime("%y%m%d_%H%M")
+        extract_dir = project_root / "outputs" / f"extracted_backup_{stem_tag}"
 
     extractor = BackupExtractor(zip_path)
     extracted_path = extractor.extract(
         extract_dir=extract_dir,
         merge_to_outputs=args.merge_to_outputs,
-        outputs_root=Path("outputs"),
+        outputs_root=project_root / "outputs",
     )
     print(f"[EXTRACTED] Đã giải nén an toàn tại: {extracted_path}")
 
     recovery = MLflowRecoveryExporter(extracted_path)
-    recovery.recover_to_csv(output_csv=args.output_csv)
+    timestamp = datetime.now().strftime("%y%m%d_%H%M")
+    output_csv = args.output_csv or project_root / "outputs" / f"mlflow_runs_export_{timestamp}.csv"
+    if not output_csv.is_absolute():
+        output_csv = project_root / output_csv
+    recovered = recovery.recover_to_csv(output_csv=output_csv)
+    print(f"[VERIFIED] Dòng dữ liệu phục hồi: {len(recovered)} | Dung lượng: {output_csv.stat().st_size} bytes")
+    if recovered.empty:
+        raise RuntimeError("Không tìm thấy dữ liệu runs trong mlruns hoặc CSV thực nghiệm của gói sao lưu.")
+    for column in ("params.stage", "params.model", "params.horizon"):
+        if column in recovered.columns:
+            print(f"[SUMMARY] {column}: {recovered[column].fillna('').value_counts().to_dict()}")
+    MLflowRecoveryExporter.print_pretrain_finetune_test_comparison(recovered)
 
 
 if __name__ == "__main__":
