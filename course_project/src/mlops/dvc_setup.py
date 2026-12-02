@@ -82,7 +82,7 @@ class DagsHubDVCConfigurator:
             commands.append([dvc_bin, "remote", "modify", remote, "auth", "basic"])
             if token:
                 commands.append(
-                    [dvc_bin, "remote", "modify", remote, "--local", "user", owner]
+                    [dvc_bin, "remote", "modify", remote, "--local", "user", self.config.auth_username]
                 )
                 commands.append(
                     [dvc_bin, "remote", "modify", remote, "--local", "password", token]

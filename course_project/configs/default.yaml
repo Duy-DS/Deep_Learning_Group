@@ -233,8 +233,11 @@ models:
     use_revin: false
     use_revin_wrapper: false
 mlops:
-  dagshub_owner: ""
+  dagshub_owner: ""                    # Chủ sở hữu kho DagsHub (ghi đè qua .env/Secrets: DAGSHUB_OWNER)
   dagshub_repo: "beijing-pm25-deeplearning"
+  dagshub_username: ""                 # Tài khoản cá nhân của collaborator nếu dùng token riêng (DAGSHUB_USERNAME)
+  run_owner: ""                        # Tên ngắn người chạy (vd: vy, duy, toan — RUN_OWNER)
+  experiment_scope: "official"         # "personal" (ngăn riêng để debug) | "official" (bảng chính thức — MLOPS_SCOPE)
   dvc_remote_name: "dagshub"
   dvc_protocol: "s3"
   tracking_uri: ""

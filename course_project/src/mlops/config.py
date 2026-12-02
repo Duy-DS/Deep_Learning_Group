@@ -7,6 +7,7 @@ và nạp thông tin định danh/token từ `.env` hoặc biến môi trường
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
@@ -72,10 +73,22 @@ class MLOpsConfig(BaseModel):
         default="",
         description="Tên kho DagsHub riêng dành cho course_project.",
     )
+    dagshub_username: str = Field(
+        default="",
+        description="Tên tài khoản cá nhân để xác thực Basic Auth (collaborator khác chủ repo; trống = dùng dagshub_owner).",
+    )
     dagshub_token: str = Field(
         default="",
         repr=False,
         description="Personal Access Token DagsHub (chỉ nạp từ .env/env, ẩn trong repr).",
+    )
+    run_owner: str = Field(
+        default="",
+        description="Định danh người chạy (vd: 'vy', 'duy', 'toan') để tách experiment debug, gắn tag và alias candidate_<owner>.",
+    )
+    experiment_scope: Literal["official", "personal"] = Field(
+        default="official",
+        description="'personal' = tách ngăn Experiment theo RUN_OWNER và khóa thăng hạng champion; 'official' = đẩy vào bảng chính thức.",
     )
     dvc_remote_name: str = Field(
         default="dagshub",
@@ -103,6 +116,45 @@ class MLOpsConfig(BaseModel):
     )
     experiments: MLOpsExperimentsConfig = Field(default_factory=MLOpsExperimentsConfig)
     registry: MLOpsRegistryConfig = Field(default_factory=MLOpsRegistryConfig)
+
+    @property
+    def auth_username(self) -> str:
+        """Trả về username dùng cho Basic Auth (ưu tiên tài khoản collaborator nếu khai báo)."""
+        return self.dagshub_username.strip() or self.dagshub_owner.strip()
+
+    @property
+    def normalized_run_owner(self) -> str:
+        """Chuẩn hóa định danh người chạy thành slug gọn `[a-z0-9_-]` an toàn cho MLflow/DagsHub."""
+        raw = self.run_owner.strip().lower()
+        if not raw:
+            return ""
+        slug = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")
+        return slug
+
+    def resolve_experiment_name(
+        self, stage: Literal["pretrain", "finetune", "ablation_xai"]
+    ) -> str:
+        """Trả về tên MLflow Experiment tương ứng chế độ `personal` (theo RUN_OWNER) hoặc `official`."""
+        base_name: str = getattr(self.experiments, stage)
+        owner = self.normalized_run_owner
+        if self.experiment_scope == "personal" and owner:
+            if base_name.startswith("BPM25_"):
+                return f"BPM25_{owner}_{base_name[len('BPM25_') :]}"
+            return f"{base_name}_{owner}"
+        return base_name
+
+    def resolve_candidate_alias(self) -> str:
+        """Trả về alias Model Registry mặc định (`candidate_<owner>` khi có RUN_OWNER)."""
+        base_alias = self.registry.default_alias.strip()
+        owner = self.normalized_run_owner
+        if base_alias and owner:
+            return f"{base_alias}_{owner}"
+        return base_alias
+
+    def format_run_name(self, base_name: str) -> str:
+        """Gắn tiền tố `[<owner>] ` vào tên MLflow run khi có khai báo RUN_OWNER."""
+        owner = self.normalized_run_owner
+        return f"[{owner}] {base_name}" if owner else base_name
 
     @property
     def has_remote_credentials(self) -> bool:
@@ -153,6 +205,9 @@ class MLOpsConfig(BaseModel):
             "DAGSHUB_USER_TOKEN": ("DAGSHUB_USER_TOKEN", "DAGSHUB_TOKEN"),
             "DAGSHUB_OWNER": ("DAGSHUB_OWNER",),
             "DAGSHUB_REPO": ("DAGSHUB_REPO",),
+            "DAGSHUB_USERNAME": ("DAGSHUB_USERNAME",),
+            "RUN_OWNER": ("RUN_OWNER", "MLOPS_RUN_OWNER"),
+            "MLOPS_SCOPE": ("MLOPS_SCOPE", "MLOPS_EXPERIMENT_SCOPE"),
         }
         for env_key, candidates in secret_aliases.items():
             if os.environ.get(env_key, "").strip():
@@ -217,7 +272,10 @@ class MLOpsConfig(BaseModel):
 
         owner = _get_env("DAGSHUB_OWNER")
         repo = _get_env("DAGSHUB_REPO")
+        auth_user = _get_env("DAGSHUB_USERNAME")
         token = _get_env("DAGSHUB_USER_TOKEN", "DAGSHUB_TOKEN")
+        run_owner = _get_env("RUN_OWNER", "MLOPS_RUN_OWNER")
+        scope_raw = _get_env("MLOPS_SCOPE", "MLOPS_EXPERIMENT_SCOPE")
         protocol = _get_env("DAGSHUB_DVC_PROTOCOL")
         tracking_uri = _get_env("MLFLOW_TRACKING_URI")
         offline_raw = _get_env("MLFLOW_OFFLINE_FALLBACK")
@@ -226,8 +284,16 @@ class MLOpsConfig(BaseModel):
             raw_mlops["dagshub_owner"] = owner
         if repo is not None:
             raw_mlops["dagshub_repo"] = repo
+        if auth_user is not None:
+            raw_mlops["dagshub_username"] = auth_user
         if token is not None:
             raw_mlops["dagshub_token"] = token
+        if run_owner is not None:
+            raw_mlops["run_owner"] = run_owner
+        if scope_raw is not None:
+            normalized_scope = scope_raw.strip().lower()
+            if normalized_scope in {"official", "personal"}:
+                raw_mlops["experiment_scope"] = normalized_scope
         if protocol is not None:
             raw_mlops["dvc_protocol"] = protocol.lower()
         if tracking_uri is not None:
