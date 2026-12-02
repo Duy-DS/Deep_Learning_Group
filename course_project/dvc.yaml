@@ -1,0 +1,272 @@
+# ==============================================================================
+# DVC Reproducible Pipeline — Dự báo PM2.5 Bắc Kinh (DL-PM25-BJ)
+# Khởi tạo bằng `dvc init --subdir` trong `course_project/` để tách biệt với
+# monorepo gốc và đồng bộ trực tiếp với kho DagsHub riêng của dự án.
+# ==============================================================================
+stages:
+  preprocess:
+    cmd: python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preprocess
+    deps:
+      - src/data_pipeline/preprocess.py
+      - data/raw
+    outs:
+      - data/preprocess/train.csv
+      - data/preprocess/train_dev.csv
+      - data/preprocess/dev.csv
+      - data/preprocess/test.csv
+
+  pretrain_h24:
+    cmd: python training_loop.py --config configs/default.yaml --mode multivariate --horizon 24
+    deps:
+      - training_loop.py
+      - utils_metrics.py
+      - src/data_pipeline/dataset.py
+      - src/models/lstm.py
+      - src/models/dlinear.py
+      - src/models/informer.py
+      - src/models/patchtst.py
+      - data/preprocess/train.csv
+      - data/preprocess/train_dev.csv
+      - data/preprocess/dev.csv
+      - data/preprocess/test.csv
+    params:
+      - configs/default.yaml:
+          - data.lookback
+          - data.train_stride
+          - data.eval_stride
+          - pretrain
+          - models
+    outs:
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      - outputs/checkpoints/global/lstm_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H24_seed2026_pretrained.pt
+      - outputs/reports/global_pretrain_summary_multivariate_H24.csv:
+          cache: false
+      - outputs/reports/global_pretrain_runs_multivariate_H24.csv:
+          cache: false
+    metrics:
+      - outputs/reports/global_pretrain_contracts_multivariate_H24.json:
+          cache: false
+
+  finetune_h24:
+    cmd: python fine_tune.py --config configs/default.yaml --mode multivariate --horizon 24 --benchmark-strategies
+    deps:
+      - fine_tune.py
+      - training_loop.py
+      - utils_metrics.py
+      - src/training/finetune_strategies.py
+      - data/preprocess/train.csv
+      - data/preprocess/train_dev.csv
+      - data/preprocess/dev.csv
+      - data/preprocess/test.csv
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      - outputs/checkpoints/global/lstm_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H24_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H24_pretrained.pt
+    params:
+      - configs/default.yaml:
+          - finetune
+    outs:
+      - outputs/checkpoints/stations
+      - outputs/reports/before_vs_after_by_station_multivariate_H24.csv:
+          cache: false
+      - outputs/reports/before_vs_after_full_multivariate_H24.json:
+          cache: false
+      - outputs/reports/finetune_strategy_benchmark_by_station_multivariate_H24.csv:
+          cache: false
+      - outputs/reports/finetune_strategy_benchmark_summary_multivariate_H24.csv:
+          cache: false
+    metrics:
+      - outputs/reports/before_vs_after_by_model_multivariate_H24.csv:
+          cache: false
+
+  ablation:
+    cmd: python run_ablation.py --config configs/default.yaml --ablations all
+    deps:
+      - run_ablation.py
+      - training_loop.py
+      - utils_metrics.py
+      - data/preprocess/train.csv
+      - data/preprocess/train_dev.csv
+      - data/preprocess/dev.csv
+      - data/preprocess/test.csv
+      - outputs/reports/global_pretrain_summary_multivariate_H24.csv
+    params:
+      - configs/default.yaml:
+          - ablation
+          - pretrain
+    outs:
+      - outputs/checkpoints/global/scaler_12stations_univariate.joblib
+      - outputs/checkpoints/global/lstm_univariate_H24_pretrained.pt
+      - outputs/checkpoints/global/lstm_univariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/lstm_univariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/lstm_univariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/dlinear_univariate_H24_pretrained.pt
+      - outputs/checkpoints/global/dlinear_univariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/dlinear_univariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/dlinear_univariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_univariate_H24_pretrained.pt
+      - outputs/checkpoints/global/informer_univariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_univariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_univariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/patchtst_univariate_H24_pretrained.pt
+      - outputs/checkpoints/global/patchtst_univariate_H24_seed42_pretrained.pt
+      - outputs/checkpoints/global/patchtst_univariate_H24_seed1024_pretrained.pt
+      - outputs/checkpoints/global/patchtst_univariate_H24_seed2026_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H48_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H48_seed42_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H48_seed1024_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H48_seed2026_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H48_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H48_seed42_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H48_seed1024_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H48_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H48_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H48_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H48_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H48_seed2026_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H48_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H48_seed42_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H48_seed1024_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H48_seed2026_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H96_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H96_seed42_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H96_seed1024_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H96_seed2026_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H96_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H96_seed42_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H96_seed1024_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H96_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H96_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H96_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H96_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H96_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H96_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H96_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H96_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H96_seed2026_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H96_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H96_seed42_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H96_seed1024_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H96_seed2026_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H192_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H192_seed42_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H192_seed1024_pretrained.pt
+      - outputs/checkpoints/global/lstm_multivariate_H192_seed2026_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H192_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H192_seed42_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H192_seed1024_pretrained.pt
+      - outputs/checkpoints/global/dlinear_multivariate_H192_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H192_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H192_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H192_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_multivariate_H192_seed2026_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H192_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H192_seed42_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H192_seed1024_pretrained.pt
+      - outputs/checkpoints/global/informer_full_multivariate_H192_seed2026_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H192_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H192_seed42_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H192_seed1024_pretrained.pt
+      - outputs/checkpoints/global/patchtst_multivariate_H192_seed2026_pretrained.pt
+      - outputs/ablation/ablation1_multivariate_vs_univariate_H24.csv:
+          cache: false
+      - outputs/ablation/ablation2_multi_horizon_H24_48_96_192.csv:
+          cache: false
+      - outputs/ablation/ablation3_informer_probsparse_vs_full.csv:
+          cache: false
+      - outputs/ablation/ablation_report_summary.md:
+          cache: false
+    metrics:
+      - outputs/ablation/ablation_contracts.json:
+          cache: false
+
+  xai_shap:
+    cmd: python -m src.xai.shap_explainer --config configs/default.yaml --num-bg 50 --num-eval 50
+    deps:
+      - src/xai/shap_explainer.py
+      - src/mlops/artifact_resolver.py
+      - data/preprocess/train.csv
+      - data/preprocess/test.csv
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      - outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+    outs:
+      - outputs/reports/shap_global_importance.png:
+          cache: false
+      - outputs/reports/shap_temporal_profile.png:
+          cache: false
+      - outputs/reports/shap_domain_groups.png:
+          cache: false
+      - outputs/reports/shap_beeswarm_summary.png:
+          cache: false
+    metrics:
+      - outputs/reports/shap_global_importance.json:
+          cache: false
+
+  xai_ig:
+    cmd: python -m src.xai.ig_explainer --config configs/default.yaml --num-samples 30 --n-steps 30
+    deps:
+      - src/xai/ig_explainer.py
+      - src/mlops/artifact_resolver.py
+      - data/preprocess/test.csv
+      - outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      - outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+    outs:
+      - outputs/reports/ig_smog_spike_heatmap.png:
+          cache: false
+      - outputs/reports/ig_spike_vs_normal_comparison.png:
+          cache: false
+      - outputs/reports/ig_temporal_attribution_curve.png:
+          cache: false
+      - outputs/reports/ig_wind_directions_breakdown.png:
+          cache: false
+    metrics:
+      - outputs/reports/ig_smog_spikes_attribution.json:
+          cache: false
+
+  mlops_sync:
+    cmd: python -m src.mlops.sync_experiments --config configs/default.yaml
+    deps:
+      - src/mlops/config.py
+      - src/mlops/tracker.py
+      - src/mlops/sync_experiments.py
+      - outputs/reports/global_pretrain_contracts_multivariate_H24.json
+      - outputs/reports/before_vs_after_by_model_multivariate_H24.csv
+      - outputs/ablation/ablation_contracts.json
+      - outputs/reports/shap_global_importance.json
+      - outputs/reports/ig_smog_spikes_attribution.json
+    params:
+      - configs/default.yaml:
+          - mlops
+    outs:
+      - outputs/reports/mlops_sync_summary.json:
+          cache: false
+
+  promote_champion:
+    cmd: python -m src.mlops.promoter --config configs/default.yaml
+    deps:
+      - src/mlops/promoter.py
+      - outputs/reports/mlops_sync_summary.json
+      - outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      - outputs/ablation/ablation_contracts.json
+    params:
+      - configs/default.yaml:
+          - mlops.registry
+    metrics:
+      - outputs/reports/champion_registry.json:
+          cache: false
