@@ -1,0 +1,35 @@
+# ==============================================================================
+# Docker build context exclusions — Bảo mật & Giữ image gọn nhẹ (BPM25_T0503)
+# ==============================================================================
+# Bí mật & cấu hình cục bộ (tuyệt đối không đóng gói vào image)
+.env
+.env.*
+!.env.example
+.dvc/config.local
+
+# DVC cache & dữ liệu/trọng số nặng (sẽ kéo tự động qua `dvc pull` khi container khởi động)
+.dvc/cache/
+.dvc/tmp/
+data/raw/
+data/preprocess/
+data/processed/
+outputs/checkpoints/
+mlruns/
+models/
+
+# Môi trường ảo, cache Python & kiểm thử
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Git, notebook nháp & tài liệu nặng không phục vụ runtime
+.git/
+.gitignore
+notebooks/
+docs/project_charter/
+*.log

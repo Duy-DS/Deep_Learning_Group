@@ -234,6 +234,8 @@ def test_xai_loaders_scale_inputs_and_support_wrapped_lstm_and_ig_low_delta(
     m_ig, cols_ig, meta_ig = ig_load(str(ckpt_path), device="cpu")
     assert cols_shap == cols
     assert cols_ig == cols
+    assert meta_shap.get("scaler") is not None
+    assert meta_ig.get("scaler") is not None
     resolver = ArtifactResolver(project_root=tmp_path, output_dir=output_dir)
     bundle = resolver.load_from_checkpoint_path(str(ckpt_path), require_scaler=True)
     assert bundle.scaler is not None
@@ -260,7 +262,7 @@ def test_xai_loaders_scale_inputs_and_support_wrapped_lstm_and_ig_low_delta(
     pd.DataFrame(data).to_csv(csv_path, index=False)
 
     scaler = joblib.load(scaler_path)
-    # Loader SHAP trả cửa sổ ở thang CSV; resolver cung cấp scaler chuẩn để biến đổi tại caller.
+    # sample_windows_from_csv có truyền scaler phải trả tensor đã chuẩn hóa (không còn ở thang ~200)
     x_scaled = sample_windows_from_csv(
         str(csv_path),
         feature_cols=cols,
@@ -269,13 +271,12 @@ def test_xai_loaders_scale_inputs_and_support_wrapped_lstm_and_ig_low_delta(
         num_samples=10,
         stride=13,
         seed=42,
+        scaler=scaler,
     )
-    x_scaled_np = scaler.transform(x_scaled.numpy().reshape(-1, len(cols)))
-    x_scaled = torch.from_numpy(x_scaled_np.reshape(10, 96, len(cols))).float()
     assert x_scaled.shape == (10, 96, len(cols))
     assert float(x_scaled.abs().max()) < 20.0
 
-    # IG chọn spike/normal trên thang gốc; caller dùng cùng scaler checkpoint trước khi suy luận.
+    # extract_spikes_and_normal_windows lọc spike (>150) & normal (<=75) trên thang GỐC nhưng trả tensor ĐÃ SCALE
     x_spikes, x_normal = extract_spikes_and_normal_windows(
         str(csv_path),
         feature_cols=cols,
@@ -286,13 +287,8 @@ def test_xai_loaders_scale_inputs_and_support_wrapped_lstm_and_ig_low_delta(
         stride=12,
         num_samples=5,
         seed=42,
+        scaler=scaler,
     )
-    x_spikes = torch.from_numpy(
-        scaler.transform(x_spikes.numpy().reshape(-1, len(cols))).reshape(len(x_spikes), 96, len(cols))
-    ).float()
-    x_normal = torch.from_numpy(
-        scaler.transform(x_normal.numpy().reshape(-1, len(cols))).reshape(len(x_normal), 96, len(cols))
-    ).float()
     assert len(x_spikes) > 0
     assert len(x_normal) > 0
     assert float(x_spikes.abs().max()) < 20.0

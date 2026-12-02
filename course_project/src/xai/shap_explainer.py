@@ -361,74 +361,45 @@ class SHAPExplainer:
             print(f"[INFO] Đã lưu biểu đồ Beeswarm tại: {save_path}")
 
 
+def _transform_features_with_scaler(
+    df: pd.DataFrame, feature_cols: List[str], scaler: Any
+) -> pd.DataFrame:
+    """Áp dụng StandardScaler lên đúng tập cột đặc trưng mà không phát sinh cảnh báo tên cột."""
+    df_scaled = df.copy()
+    if hasattr(scaler, "feature_names_in_"):
+        scaled_values = scaler.transform(df_scaled[feature_cols])
+    else:
+        scaled_values = scaler.transform(df_scaled[feature_cols].to_numpy(dtype=np.float32))
+    df_scaled[feature_cols] = scaled_values.astype(np.float32)
+    return df_scaled
+
+
 def load_model_and_checkpoint(
     checkpoint_path: str, device: str = "cpu"
 ) -> Tuple[nn.Module, List[str], Dict[str, Any]]:
-    """Nạp trọng số mô hình từ checkpoint và tự động áp dụng ResidualAnchorWrapper.
+    """Nạp đồng bộ mô hình (đầy đủ RevIN + ResidualAnchorWrapper) và scaler qua ArtifactResolver.
 
     Args:
-        checkpoint_path: Đường dẫn tệp .pt của checkpoint.
+        checkpoint_path: Đường dẫn tệp `.pt` của checkpoint.
         device: Thiết bị thực thi ('cpu' hoặc 'cuda').
 
     Returns:
-        Tuple gồm (mô hình đã load weights, danh sách feature_cols, checkpoint dict).
+        Tuple gồm (mô hình đã nạp trọng số ở chế độ eval, danh sách feature_cols, metadata dict
+        có đính kèm khóa `scaler`, `scaler_path`, `checkpoint_path`).
     """
-    ckpt = torch.load(checkpoint_path, map_location=device)
-    model_name = ckpt.get("model_name", "patchtst").lower()
-    lookback = ckpt.get("lookback", 96)
-    horizon = ckpt.get("horizon", 24)
-    in_features = ckpt.get("in_features", 31)
-    feature_cols = ckpt.get("feature_cols", [])
+    from src.mlops.artifact_resolver import ArtifactResolver
 
-    if "patchtst" in model_name:
-        from src.models.patchtst import PatchTSTModel
-
-        base_model = PatchTSTModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-            dropout=ckpt.get("dropout", 0.25),
-        )
-    elif "lstm" in model_name:
-        from src.models.lstm import LSTMModel
-
-        base_model = LSTMModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-            dropout=ckpt.get("dropout", 0.2),
-        )
-    elif "dlinear" in model_name:
-        from src.models.dlinear import DLinearModel
-
-        base_model = DLinearModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-        )
-    elif "informer" in model_name:
-        from src.models.informer import InformerModel
-
-        base_model = InformerModel(
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-        )
-    else:
-        raise ValueError(f"Không hỗ trợ mô hình: {model_name}")
-
-    if "res_scale" in ckpt.get("model_state_dict", {}):
-        from training_loop import ResidualAnchorWrapper
-
-        model = ResidualAnchorWrapper(
-            base_model, horizon=horizon, in_features=in_features
-        )
-    else:
-        model = base_model
-
-    model.load_state_dict(ckpt["model_state_dict"])
-    model.to(device).eval()
-    return model, feature_cols, ckpt
+    resolver = ArtifactResolver()
+    bundle = resolver.load_from_checkpoint_path(
+        checkpoint_path=checkpoint_path,
+        device=device,
+        require_scaler=False,
+    )
+    ckpt = dict(bundle.metadata)
+    ckpt["scaler"] = bundle.scaler
+    ckpt["scaler_path"] = str(bundle.scaler_path) if bundle.scaler_path else None
+    ckpt["checkpoint_path"] = str(bundle.checkpoint_path)
+    return bundle.model, bundle.feature_cols, ckpt
 
 
 def sample_windows_from_csv(
@@ -438,20 +409,22 @@ def sample_windows_from_csv(
     lookback: int = 96,
     horizon: int = 24,
     num_samples: int = 100,
-    stride: int = 24,
+    stride: int = 17,
     seed: int = 42,
+    scaler: Optional[Any] = None,
 ) -> torch.Tensor:
-    """Tạo cửa sổ trượt từ CSV và lấy mẫu ngẫu nhiên có cố định random seed.
+    """Tạo cửa sổ trượt từ CSV (có tùy chọn chuẩn hóa Z-score) và lấy mẫu ngẫu nhiên cố định seed.
 
     Args:
-        csv_path: Đường dẫn tệp CSV tiền xử lý.
+        csv_path: Đường dẫn tệp CSV tiền xử lý (chưa scale).
         feature_cols: Danh sách các cột đặc trưng cần lấy.
         target_col: Cột mục tiêu dự báo.
         lookback: Chiều dài chuỗi quan sát quá khứ L.
         horizon: Bước thời gian dự báo H.
         num_samples: Số lượng mẫu cần rút trích.
-        stride: Bước trượt cửa sổ.
+        stride: Bước trượt cửa sổ (mặc định 17 — nguyên tố cùng nhau với chu kỳ 24h).
         seed: Random seed cố định.
+        scaler: Bộ chuẩn hóa `StandardScaler` khớp 31 đặc trưng (hoặc 1 với univariate).
 
     Returns:
         Tensor dữ liệu kích thước [num_samples, lookback, len(feature_cols)].
@@ -459,6 +432,9 @@ def sample_windows_from_csv(
     from src.data_pipeline.dataset import make_sliding_windows
 
     df = pd.read_csv(csv_path)
+    if scaler is not None:
+        df = _transform_features_with_scaler(df, feature_cols, scaler)
+
     X, _ = make_sliding_windows(
         df,
         feature_cols=feature_cols,
@@ -485,47 +461,81 @@ def run_t0401_pipeline(
     num_eval: int = 100,
     checkpoint_path: Optional[str] = None,
     output_dir: str = "outputs/reports",
+    use_champion: bool = False,
+    mode: str = "multivariate",
+    horizon: int = 24,
+    bg_stride: int = 47,
+    eval_stride: int = 17,
 ) -> Dict[str, Any]:
-    """Chạy toàn bộ pipeline nghiệm thu T0401 trên dữ liệu và checkpoint thật."""
+    """Chạy toàn bộ pipeline nghiệm thu T0401 trên dữ liệu đã chuẩn hóa và checkpoint thật."""
     with open(config_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    ckpt_path = (
-        checkpoint_path
-        or "outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt"
-    )
+    if use_champion and checkpoint_path is None:
+        from src.mlops.artifact_resolver import ArtifactResolver
 
-    print(f"[INFO] 1. Nạp mô hình từ checkpoint: {ckpt_path} (Thiết bị: {device})")
-    model, feature_cols, ckpt = load_model_and_checkpoint(ckpt_path, device=device)
+        resolver = ArtifactResolver()
+        bundle = resolver.load_champion_bundle(
+            mode=mode,  # type: ignore[arg-type]
+            horizon=horizon,
+            device=device,
+            require_scaler=True,
+        )
+        model = bundle.model
+        feature_cols = bundle.feature_cols
+        ckpt = dict(bundle.metadata)
+        ckpt["scaler"] = bundle.scaler
+        ckpt["scaler_path"] = str(bundle.scaler_path) if bundle.scaler_path else None
+        ckpt["checkpoint_path"] = str(bundle.checkpoint_path)
+        ckpt_path = str(bundle.checkpoint_path)
+        print(
+            f"[INFO] 1. Nạp mô hình CHAMPION ({ckpt.get('model_name')}) từ: {ckpt_path} "
+            f"(Thiết bị: {device})"
+        )
+    else:
+        ckpt_path = (
+            checkpoint_path
+            or "outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt"
+        )
+        print(f"[INFO] 1. Nạp mô hình từ checkpoint: {ckpt_path} (Thiết bị: {device})")
+        model, feature_cols, ckpt = load_model_and_checkpoint(ckpt_path, device=device)
+
+    scaler = ckpt.get("scaler")
+    if scaler is not None:
+        print(f"[INFO]    Đã nạp StandardScaler khớp đặc trưng: {ckpt.get('scaler_path')}")
+    else:
+        print("[WARN]    Không tìm thấy StandardScaler đi kèm; dữ liệu đầu vào sẽ giữ thang đo gốc.")
 
     data_dir = cfg.get("paths", {}).get("data_dir", "data/preprocess")
     train_path = f"{data_dir}/train.csv"
     test_path = f"{data_dir}/test.csv"
 
-    lookback = ckpt.get("lookback", 96)
-    horizon = ckpt.get("horizon", 24)
+    lookback = int(ckpt.get("lookback", 96))
+    ckpt_horizon = int(ckpt.get("horizon", horizon))
 
-    print(f"[INFO] 2. Lấy mẫu dữ liệu nền ({num_bg} mẫu) từ: {train_path}")
+    print(f"[INFO] 2. Lấy mẫu dữ liệu nền ({num_bg} mẫu, stride={bg_stride}) từ: {train_path}")
     bg_tensor = sample_windows_from_csv(
         train_path,
         feature_cols=feature_cols,
         lookback=lookback,
-        horizon=horizon,
+        horizon=ckpt_horizon,
         num_samples=num_bg,
-        stride=48,
+        stride=bg_stride,
         seed=42,
+        scaler=scaler,
     )
 
-    print(f"[INFO] 3. Lấy mẫu dữ liệu đánh giá ({num_eval} mẫu) từ: {test_path}")
+    print(f"[INFO] 3. Lấy mẫu dữ liệu đánh giá ({num_eval} mẫu, stride={eval_stride}) từ: {test_path}")
     test_tensor = sample_windows_from_csv(
         test_path,
         feature_cols=feature_cols,
         lookback=lookback,
-        horizon=horizon,
+        horizon=ckpt_horizon,
         num_samples=num_eval,
-        stride=24,
+        stride=eval_stride,
         seed=42,
+        scaler=scaler,
     )
 
     print("[INFO] 4. Khởi tạo SHAPExplainer và tính toán giá trị SHAP...")
@@ -543,6 +553,11 @@ def run_t0401_pipeline(
 
     json_file = out_path / "shap_global_importance.json"
     dashboard_data = explainer.export_for_dashboard(shap_vals, top_k=15)
+    dashboard_data["model_name"] = ckpt.get("model_name", "unknown")
+    dashboard_data["checkpoint_path"] = ckpt_path
+    dashboard_data["input_scaled"] = scaler is not None
+    dashboard_data["bg_stride"] = bg_stride
+    dashboard_data["eval_stride"] = eval_stride
     with open(json_file, "w", encoding="utf-8") as f:
         json.dump(dashboard_data, f, indent=2, ensure_ascii=False)
     print(f"[INFO] Đã lưu kết quả JSON tại: {json_file}")
@@ -594,8 +609,17 @@ if __name__ == "__main__":
     parser.add_argument("--smoke-test", action="store_true", help="Chạy smoke test trên dummy data")
     parser.add_argument("--config", type=str, default="configs/default.yaml", help="Đường dẫn file cấu hình")
     parser.add_argument("--checkpoint", type=str, default=None, help="Đường dẫn checkpoint cần giải thích")
+    parser.add_argument(
+        "--champion",
+        action="store_true",
+        help="Tự động nạp mô hình Champion (MSE tốt nhất) kèm StandardScaler qua ArtifactResolver",
+    )
+    parser.add_argument("--mode", type=str, default="multivariate", choices=["multivariate", "univariate"])
+    parser.add_argument("--horizon", type=int, default=24, help="Horizon dự báo khi dùng --champion")
     parser.add_argument("--num-bg", type=int, default=50, help="Số mẫu nền (background)")
     parser.add_argument("--num-eval", type=int, default=50, help="Số mẫu đánh giá (eval)")
+    parser.add_argument("--bg-stride", type=int, default=47, help="Bước trượt tập nền (nguyên tố cùng nhau với 24h)")
+    parser.add_argument("--eval-stride", type=int, default=17, help="Bước trượt tập test (nguyên tố cùng nhau với 24h)")
     parser.add_argument("--output-dir", type=str, default="outputs/reports", help="Thư mục xuất báo cáo")
 
     args = parser.parse_args()
@@ -609,4 +633,9 @@ if __name__ == "__main__":
             num_eval=args.num_eval,
             checkpoint_path=args.checkpoint,
             output_dir=args.output_dir,
+            use_champion=args.champion,
+            mode=args.mode,
+            horizon=args.horizon,
+            bg_stride=args.bg_stride,
+            eval_stride=args.eval_stride,
         )

@@ -1,0 +1,1067 @@
+schema: '2.0'
+stages:
+  preprocess:
+    cmd: python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir 
+      data/preprocess
+    deps:
+    - path: data/raw
+      hash: md5
+      md5: 13a1fa98cad58e9ce3ab0d680ed71d60.dir
+      size: 32508303
+      nfiles: 12
+    - path: src/data_pipeline/preprocess.py
+      hash: md5
+      md5: 1623a1b23a4cb24b8095be6657b0437b
+      size: 11096
+    outs:
+    - path: data/preprocess/dev.csv
+      hash: md5
+      md5: 247911e5fa97f609267f20c7ce4e4b49
+      size: 22504527
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: data/preprocess/train.csv
+      hash: md5
+      md5: 8f97f98c75144848c280ff5b08594f4d
+      size: 189503818
+    - path: data/preprocess/train_dev.csv
+      hash: md5
+      md5: c94bdb5cf992e65d7c23dd46e8b88af9
+      size: 22108292
+  pretrain_h24:
+    cmd: python training_loop.py --config configs/default.yaml --mode 
+      multivariate --horizon 24
+    deps:
+    - path: data/preprocess/dev.csv
+      hash: md5
+      md5: 247911e5fa97f609267f20c7ce4e4b49
+      size: 22504527
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: data/preprocess/train.csv
+      hash: md5
+      md5: 8f97f98c75144848c280ff5b08594f4d
+      size: 189503818
+    - path: data/preprocess/train_dev.csv
+      hash: md5
+      md5: c94bdb5cf992e65d7c23dd46e8b88af9
+      size: 22108292
+    - path: src/data_pipeline/dataset.py
+      hash: md5
+      md5: f634fd702b38ac9f71e88a6bc194f8fd
+      size: 2622
+    - path: src/models/dlinear.py
+      hash: md5
+      md5: 524dfbeb239fc89091ef346308e666d4
+      size: 15185
+    - path: src/models/informer.py
+      hash: md5
+      md5: d7c0c1510e28235f7b59c2efff300f04
+      size: 22134
+    - path: src/models/lstm.py
+      hash: md5
+      md5: 3383b61b22f8b63a01983766af8fb91e
+      size: 10740
+    - path: src/models/patchtst.py
+      hash: md5
+      md5: 26264d20ebf59b26f43a7d3c6e2099e3
+      size: 21983
+    - path: training_loop.py
+      hash: md5
+      md5: 020e9f1c992fb94dfa570068f1224cba
+      size: 80541
+    - path: utils_metrics.py
+      hash: md5
+      md5: 04048769395ff41fb10c747a7c586670
+      size: 15098
+    params:
+      configs/default.yaml:
+        data.eval_stride: 1
+        data.lookback: 96
+        data.train_stride: 4
+        models:
+          patchtst:
+            patch_len: 12
+            stride: 6
+            d_model: 128
+            n_heads: 4
+            e_layers: 3
+            d_ff: 256
+            dropout: 0.3
+            lr: 0.0002
+            target_idx: 0
+            num_continuous_features: 11
+            min_std: 0.1
+            use_revin: false
+            use_revin_wrapper: false
+          informer:
+            use_revin: false
+            d_model: 128
+            n_heads: 4
+            e_layers: 2
+            d_layers: 1
+            d_ff: 256
+            factor: 5
+            label_len: 48
+            dropout: 0.25
+            lr: 0.0001
+            activation: gelu
+            attention_type: probsparse
+            deterministic_eval: true
+            use_revin_wrapper: false
+          informer_full:
+            use_revin: false
+            d_model: 128
+            n_heads: 4
+            e_layers: 2
+            d_layers: 1
+            d_ff: 256
+            factor: 96
+            label_len: 48
+            dropout: 0.25
+            lr: 0.0001
+            activation: gelu
+            attention_type: full
+            deterministic_eval: true
+            use_revin_wrapper: false
+          lstm:
+            hidden_size: 128
+            num_layers: 2
+            dropout: 0.35
+            lr: 0.00015
+            use_revin: false
+            use_revin_wrapper: false
+          dlinear:
+            kernel_size: 25
+            lr: 0.001
+            use_revin: false
+            use_revin_wrapper: false
+        pretrain:
+          models:
+          - lstm
+          - dlinear
+          - informer
+          - patchtst
+          all_supported_models:
+          - lstm
+          - dlinear
+          - informer
+          - patchtst
+          - informer_full
+          seeds:
+          - 42
+          - 1024
+          - 2026
+          batch_size: 512
+          epochs: 25
+          patience: 5
+          lr: 0.0002
+          dlinear_lr: 0.001
+          weight_decay: 0.03
+          dropout: 0.3
+          use_residual_anchor: false
+          val_selection_mode: balanced_dev
+          loss_type: peak_shape
+          loss_fn: peak_shape
+          huber_delta: 2.5
+          peak_threshold_z: 0.84
+          peak_alpha: 0.15
+          peak_slope_weight: 0.05
+          diff_weight: 0.05
+          peak_max_weight: 3.0
+          spike_threshold_ugm3: 150.0
+          eval_metric: MSELoss
+          optimizer: AdamW
+          scheduler: StepwiseWarmupCosine
+          warmup_ratio: 0.15
+          min_lr_ratio: 0.01
+          max_grad_norm: 1.0
+          use_amp: true
+          limit_train_batches:
+          limit_val_batches:
+          include_wp02_baseline: false
+    outs:
+    - path: outputs/checkpoints/global/dlinear_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: 3124fbad53d38a16363079a044ca89a8
+      size: 23569
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: eb9ffbfaa2df337351f5dea30a18322b
+      size: 23569
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: 3124fbad53d38a16363079a044ca89a8
+      size: 23569
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: cea662a1b8048599b921493e15e7d3cc
+      size: 23545
+    - path: outputs/checkpoints/global/informer_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: 8a9a142f78ec1ea65b2d6132538ac26b
+      size: 7084266
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: 68fc893d1031cc3e2775debf23757b5c
+      size: 7084266
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: 8a9a142f78ec1ea65b2d6132538ac26b
+      size: 7084266
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: e1b1d91c9fc68d7656996da01a432dd1
+      size: 7084124
+    - path: outputs/checkpoints/global/lstm_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: bb4f258a9d4984bac570e167930e850e
+      size: 874835
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: bb4f258a9d4984bac570e167930e850e
+      size: 874835
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: d270d35930e8e01b5008d8007e8b12b1
+      size: 874835
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 2ee3bbb31590ae011e0abb08957895de
+      size: 874753
+    - path: outputs/checkpoints/global/patchtst_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: bb27cff8b043cee2126c0f8de029d9e5
+      size: 3074811
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: 1d97930dc9d829ae266cbc5965a58d27
+      size: 3074811
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: bb27cff8b043cee2126c0f8de029d9e5
+      size: 3074811
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 19e3b72e4c31972cb7b574c0566226fd
+      size: 3074679
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 329631c10cc335f8208d59ac7acf91c4
+      size: 1839
+    - path: outputs/reports/global_pretrain_contracts_multivariate_H24.json
+      hash: md5
+      md5: d1a370c3d3667265ec48b8e19e0795ec
+      size: 2927
+    - path: outputs/reports/global_pretrain_runs_multivariate_H24.csv
+      hash: md5
+      md5: 504fe4cfbfabaeae4fab10571956a873
+      size: 3910
+    - path: outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      hash: md5
+      md5: 47177dcf590440aef630f4d10d3eeaaf
+      size: 1935
+  finetune_h24:
+    cmd: python fine_tune.py --config configs/default.yaml --mode multivariate 
+      --horizon 24 --benchmark-strategies
+    deps:
+    - path: data/preprocess/dev.csv
+      hash: md5
+      md5: 247911e5fa97f609267f20c7ce4e4b49
+      size: 22504527
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: data/preprocess/train.csv
+      hash: md5
+      md5: 8f97f98c75144848c280ff5b08594f4d
+      size: 189503818
+    - path: data/preprocess/train_dev.csv
+      hash: md5
+      md5: c94bdb5cf992e65d7c23dd46e8b88af9
+      size: 22108292
+    - path: fine_tune.py
+      hash: md5
+      md5: 5b1589a3931af9db0bfa52605860ef50
+      size: 76540
+    - path: outputs/checkpoints/global/dlinear_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: 3124fbad53d38a16363079a044ca89a8
+      size: 23569
+    - path: outputs/checkpoints/global/informer_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: 8a9a142f78ec1ea65b2d6132538ac26b
+      size: 7084266
+    - path: outputs/checkpoints/global/lstm_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: bb4f258a9d4984bac570e167930e850e
+      size: 874835
+    - path: outputs/checkpoints/global/patchtst_multivariate_H24_pretrained.pt
+      hash: md5
+      md5: bb27cff8b043cee2126c0f8de029d9e5
+      size: 3074811
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 329631c10cc335f8208d59ac7acf91c4
+      size: 1839
+    - path: src/training/finetune_strategies.py
+      hash: md5
+      md5: 5d166ba25ce86b315e6f98c4604b7c3d
+      size: 20053
+    - path: training_loop.py
+      hash: md5
+      md5: 020e9f1c992fb94dfa570068f1224cba
+      size: 80541
+    - path: utils_metrics.py
+      hash: md5
+      md5: 04048769395ff41fb10c747a7c586670
+      size: 15098
+    params:
+      configs/default.yaml:
+        finetune:
+          models:
+          - lstm
+          - dlinear
+          - informer
+          - patchtst
+          ckpt_source: wp03
+          strategy: head_only
+          benchmark_strategies: false
+          strategies:
+          - head_only
+          - discriminative_lr
+          - gradual_unfreeze
+          - lora_l2sp
+          stride: 2
+          batch_size: 64
+          epochs: 15
+          stage1_epochs: 4
+          unfreeze_top_layers: 1
+          patience: 5
+          lr: 0.00015
+          backbone_lr_ratio: 0.05
+          weight_decay: 0.001
+          l2sp_alpha: 0.001
+          lora_rank: 4
+          lora_alpha: 8.0
+          lora_dropout: 0.05
+          freeze_backbone: true
+          unfreeze_backbone: false
+          val_selection_mode: balanced_dev
+          seed: 42
+          loss_type: mse
+          loss_fn: mse
+          huber_delta: 2.5
+          peak_threshold_z: 0.84
+          peak_alpha: 0.15
+          peak_slope_weight: 0.05
+          diff_weight: 0.05
+          peak_max_weight: 3.0
+          spike_threshold_ugm3: 150.0
+          scheduler: ReduceLROnPlateau
+          scheduler_factor: 0.5
+          scheduler_patience: 2
+          limit_train_batches:
+          limit_val_batches:
+    outs:
+    - path: outputs/checkpoints/stations
+      hash: md5
+      md5: ba6971c7a97a5466a7e7c42bf26bd0e4.dir
+      size: 581428255
+      nfiles: 192
+    - path: outputs/reports/before_vs_after_by_model_multivariate_H24.csv
+      hash: md5
+      md5: 88648a28abfe624e6927519598f935c2
+      size: 1682
+    - path: outputs/reports/before_vs_after_by_station_multivariate_H24.csv
+      hash: md5
+      md5: 87bb630811ad0c970a3927bc58584fe8
+      size: 19887
+    - path: outputs/reports/before_vs_after_full_multivariate_H24.json
+      hash: md5
+      md5: 415806f0fd31b2dea43d4e5d9457b09d
+      size: 83295
+    - path: 
+        outputs/reports/finetune_strategy_benchmark_by_station_multivariate_H24.csv
+      hash: md5
+      md5: 399bc7d118537f1e6a9de58580ec75e8
+      size: 78661
+    - path: 
+        outputs/reports/finetune_strategy_benchmark_summary_multivariate_H24.csv
+      hash: md5
+      md5: 40c730ce5f893d3bd202631cdbae8ebc
+      size: 1766
+  ablation:
+    cmd: python run_ablation.py --config configs/default.yaml --ablations all
+    deps:
+    - path: data/preprocess/dev.csv
+      hash: md5
+      md5: 247911e5fa97f609267f20c7ce4e4b49
+      size: 22504527
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: data/preprocess/train.csv
+      hash: md5
+      md5: 8f97f98c75144848c280ff5b08594f4d
+      size: 189503818
+    - path: data/preprocess/train_dev.csv
+      hash: md5
+      md5: c94bdb5cf992e65d7c23dd46e8b88af9
+      size: 22108292
+    - path: outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      hash: md5
+      md5: 47177dcf590440aef630f4d10d3eeaaf
+      size: 1935
+    - path: run_ablation.py
+      hash: md5
+      md5: 0f850c1099efffc76bb202e34cc0ee43
+      size: 35233
+    - path: training_loop.py
+      hash: md5
+      md5: 020e9f1c992fb94dfa570068f1224cba
+      size: 80541
+    - path: utils_metrics.py
+      hash: md5
+      md5: 04048769395ff41fb10c747a7c586670
+      size: 15098
+    params:
+      configs/default.yaml:
+        ablation:
+          ablations:
+          - all
+          all_horizons:
+          - 24
+          - 48
+          - 96
+          - 192
+          ab3_horizons:
+          - 96
+          - 192
+          skip_existing: true
+          with_finetune: false
+          with_wp02_baseline: false
+        pretrain:
+          models:
+          - lstm
+          - dlinear
+          - informer
+          - patchtst
+          all_supported_models:
+          - lstm
+          - dlinear
+          - informer
+          - patchtst
+          - informer_full
+          seeds:
+          - 42
+          - 1024
+          - 2026
+          batch_size: 512
+          epochs: 25
+          patience: 5
+          lr: 0.0002
+          dlinear_lr: 0.001
+          weight_decay: 0.03
+          dropout: 0.3
+          use_residual_anchor: false
+          val_selection_mode: balanced_dev
+          loss_type: peak_shape
+          loss_fn: peak_shape
+          huber_delta: 2.5
+          peak_threshold_z: 0.84
+          peak_alpha: 0.15
+          peak_slope_weight: 0.05
+          diff_weight: 0.05
+          peak_max_weight: 3.0
+          spike_threshold_ugm3: 150.0
+          eval_metric: MSELoss
+          optimizer: AdamW
+          scheduler: StepwiseWarmupCosine
+          warmup_ratio: 0.15
+          min_lr_ratio: 0.01
+          max_grad_norm: 1.0
+          use_amp: true
+          limit_train_batches:
+          limit_val_batches:
+          include_wp02_baseline: false
+    outs:
+    - path: outputs/ablation/ablation1_multivariate_vs_univariate_H24.csv
+      hash: md5
+      md5: 7c18380263c8dd46c368569e0bfe552b
+      size: 784
+    - path: outputs/ablation/ablation2_multi_horizon_H24_48_96_192.csv
+      hash: md5
+      md5: c51e628f9200e5988eab15908b4cdf24
+      size: 2939
+    - path: outputs/ablation/ablation3_informer_probsparse_vs_full.csv
+      hash: md5
+      md5: ad46f7b8d8bcd428d8edc990b3936745
+      size: 573
+    - path: outputs/ablation/ablation_contracts.json
+      hash: md5
+      md5: 4ff59eb3aedf6274f47be1be358c95a5
+      size: 10276
+    - path: outputs/ablation/ablation_report_summary.md
+      hash: md5
+      md5: ab4241171e2c96324ace6351538490f4
+      size: 6751
+    - path: outputs/checkpoints/global/dlinear_multivariate_H192_pretrained.pt
+      hash: md5
+      md5: cfb7d3ea01071f9c1e6c0ad8beb5d917
+      size: 153885
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H192_seed1024_pretrained.pt
+      hash: md5
+      md5: cfb7d3ea01071f9c1e6c0ad8beb5d917
+      size: 153885
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H192_seed2026_pretrained.pt
+      hash: md5
+      md5: 4f8b4e39f673d8418f40832c71c05170
+      size: 153885
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H192_seed42_pretrained.pt
+      hash: md5
+      md5: 55b8f665aa95028cb8c900596d7bd70c
+      size: 153861
+    - path: outputs/checkpoints/global/dlinear_multivariate_H48_pretrained.pt
+      hash: md5
+      md5: f85e133cf8f9dce56f3c8c187bb28081
+      size: 42105
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H48_seed1024_pretrained.pt
+      hash: md5
+      md5: 5ab56fa530401b3dcf39843be415c4cf
+      size: 42129
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H48_seed2026_pretrained.pt
+      hash: md5
+      md5: 280eb47534097be409a8ce2022314cc4
+      size: 42129
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H48_seed42_pretrained.pt
+      hash: md5
+      md5: f85e133cf8f9dce56f3c8c187bb28081
+      size: 42105
+    - path: outputs/checkpoints/global/dlinear_multivariate_H96_pretrained.pt
+      hash: md5
+      md5: 688bebd89513efd30e78d6cae9e7a6a2
+      size: 79377
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H96_seed1024_pretrained.pt
+      hash: md5
+      md5: 688bebd89513efd30e78d6cae9e7a6a2
+      size: 79377
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H96_seed2026_pretrained.pt
+      hash: md5
+      md5: 3c6884a27ad3d253259139ada6217fbe
+      size: 79377
+    - path: 
+        outputs/checkpoints/global/dlinear_multivariate_H96_seed42_pretrained.pt
+      hash: md5
+      md5: 2d15b09093791bac351c8091f73c434c
+      size: 79353
+    - path: outputs/checkpoints/global/dlinear_univariate_H24_pretrained.pt
+      hash: md5
+      md5: 9d028fea719d56fa3b0c1980ac72a736
+      size: 22375
+    - path: 
+        outputs/checkpoints/global/dlinear_univariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: 89e4a5537d26e135cdec2bbc5469576f
+      size: 22395
+    - path: 
+        outputs/checkpoints/global/dlinear_univariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: 6068f60493355309790c76c823bf8d6d
+      size: 22395
+    - path: 
+        outputs/checkpoints/global/dlinear_univariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 9d028fea719d56fa3b0c1980ac72a736
+      size: 22375
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H192_pretrained.pt
+      hash: md5
+      md5: 986b9a55481c64741c85d518e17504fb
+      size: 7170708
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H192_seed1024_pretrained.pt
+      hash: md5
+      md5: 4f0a1884b9e4aa139eeb7e901c5ed4d9
+      size: 7170708
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H192_seed2026_pretrained.pt
+      hash: md5
+      md5: 986b9a55481c64741c85d518e17504fb
+      size: 7170708
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H192_seed42_pretrained.pt
+      hash: md5
+      md5: 3729a432a69bcf5eaab026ce33c166b3
+      size: 7170566
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H96_pretrained.pt
+      hash: md5
+      md5: 745e27445fb1bf79a3fcc64f06b4ee9c
+      size: 7121485
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H96_seed1024_pretrained.pt
+      hash: md5
+      md5: 2da6782f9101a700a5e8ae932a8f5241
+      size: 7121485
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H96_seed2026_pretrained.pt
+      hash: md5
+      md5: 745e27445fb1bf79a3fcc64f06b4ee9c
+      size: 7121485
+    - path: 
+        outputs/checkpoints/global/informer_full_multivariate_H96_seed42_pretrained.pt
+      hash: md5
+      md5: fe148e85c3b83885c854147aee5cf9c4
+      size: 7121343
+    - path: outputs/checkpoints/global/informer_multivariate_H192_pretrained.pt
+      hash: md5
+      md5: 41a530d649255dee8594f80c08c775a0
+      size: 7170353
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H192_seed1024_pretrained.pt
+      hash: md5
+      md5: 1fd741e5bdcfdf6c2a1d5881526ac674
+      size: 7170353
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H192_seed2026_pretrained.pt
+      hash: md5
+      md5: 41a530d649255dee8594f80c08c775a0
+      size: 7170353
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H192_seed42_pretrained.pt
+      hash: md5
+      md5: 5980d29e7178fb26af13af7fdc9ed931
+      size: 7170211
+    - path: outputs/checkpoints/global/informer_multivariate_H48_pretrained.pt
+      hash: md5
+      md5: eb77de03e5bf7b9eb880bba2fdc47c15
+      size: 7096412
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H48_seed1024_pretrained.pt
+      hash: md5
+      md5: c656da0b74a9b56efed98fefa89dfdf6
+      size: 7096554
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H48_seed2026_pretrained.pt
+      hash: md5
+      md5: 2e8fcf7ee5ad233ff20b9946b506aa98
+      size: 7096554
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H48_seed42_pretrained.pt
+      hash: md5
+      md5: eb77de03e5bf7b9eb880bba2fdc47c15
+      size: 7096412
+    - path: outputs/checkpoints/global/informer_multivariate_H96_pretrained.pt
+      hash: md5
+      md5: 633412fdeb522a863c0965820d1d537d
+      size: 7120988
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H96_seed1024_pretrained.pt
+      hash: md5
+      md5: 71baeb2665674801b496d823a5486a16
+      size: 7121130
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H96_seed2026_pretrained.pt
+      hash: md5
+      md5: 9d18118994e3e91f9569924b3c296f59
+      size: 7121130
+    - path: 
+        outputs/checkpoints/global/informer_multivariate_H96_seed42_pretrained.pt
+      hash: md5
+      md5: 633412fdeb522a863c0965820d1d537d
+      size: 7120988
+    - path: outputs/checkpoints/global/informer_univariate_H24_pretrained.pt
+      hash: md5
+      md5: f73f7bb3d1263cc900471b86c8b8401d
+      size: 7052956
+    - path: 
+        outputs/checkpoints/global/informer_univariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: 21d78b37c9e51aa4159059c9e387c4d8
+      size: 7052956
+    - path: 
+        outputs/checkpoints/global/informer_univariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: f73f7bb3d1263cc900471b86c8b8401d
+      size: 7052956
+    - path: 
+        outputs/checkpoints/global/informer_univariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 32c8ca56217060f5caa3f4a62be7d780
+      size: 7052814
+    - path: outputs/checkpoints/global/lstm_multivariate_H192_pretrained.pt
+      hash: md5
+      md5: 670abaf0d2dbf5601ededf34eea6164d
+      size: 961500
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H192_seed1024_pretrained.pt
+      hash: md5
+      md5: 670abaf0d2dbf5601ededf34eea6164d
+      size: 961500
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H192_seed2026_pretrained.pt
+      hash: md5
+      md5: 08628c7afc220c60614cb9b4df5f36e1
+      size: 961500
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H192_seed42_pretrained.pt
+      hash: md5
+      md5: 1c86a4799ee2706b4b8f574201f81ab4
+      size: 961418
+    - path: outputs/checkpoints/global/lstm_multivariate_H48_pretrained.pt
+      hash: md5
+      md5: 6c2055b8e762a4c54e041de40f2ee248
+      size: 887187
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H48_seed1024_pretrained.pt
+      hash: md5
+      md5: 6c2055b8e762a4c54e041de40f2ee248
+      size: 887187
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H48_seed2026_pretrained.pt
+      hash: md5
+      md5: c9e9f3efa67900031862d52fe8536fad
+      size: 887187
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H48_seed42_pretrained.pt
+      hash: md5
+      md5: 59f8431866530cc866f0c5a0c1c74abd
+      size: 887105
+    - path: outputs/checkpoints/global/lstm_multivariate_H96_pretrained.pt
+      hash: md5
+      md5: ca4a422b8c6a939371ad47a10672a99c
+      size: 911955
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H96_seed1024_pretrained.pt
+      hash: md5
+      md5: f9ddb00c07879886e25edcee63f46e56
+      size: 911955
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H96_seed2026_pretrained.pt
+      hash: md5
+      md5: ca4a422b8c6a939371ad47a10672a99c
+      size: 911955
+    - path: 
+        outputs/checkpoints/global/lstm_multivariate_H96_seed42_pretrained.pt
+      hash: md5
+      md5: 0cb147ea2f1e2db17f228e7736d4c84c
+      size: 911873
+    - path: outputs/checkpoints/global/lstm_univariate_H24_pretrained.pt
+      hash: md5
+      md5: 0c1b3058abd637ae2a1405e57ba43306
+      size: 812993
+    - path: 
+        outputs/checkpoints/global/lstm_univariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: 0c1b3058abd637ae2a1405e57ba43306
+      size: 812993
+    - path: 
+        outputs/checkpoints/global/lstm_univariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: ecc73e437f66c27896fb7411d4cd0134
+      size: 812993
+    - path: outputs/checkpoints/global/lstm_univariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 07ce7b2e3f9238d828bd43fb0f12257f
+      size: 812911
+    - path: outputs/checkpoints/global/patchtst_multivariate_H192_pretrained.pt
+      hash: md5
+      md5: 98e4fc4c959951520168436d7fdb7c49
+      size: 5534269
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H192_seed1024_pretrained.pt
+      hash: md5
+      md5: 98e4fc4c959951520168436d7fdb7c49
+      size: 5534269
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H192_seed2026_pretrained.pt
+      hash: md5
+      md5: b63a357c03594978299d51ce9e594d49
+      size: 5534269
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H192_seed42_pretrained.pt
+      hash: md5
+      md5: cc7ea343b0d2e26997edbdd9e9f03e10
+      size: 5534137
+    - path: outputs/checkpoints/global/patchtst_multivariate_H48_pretrained.pt
+      hash: md5
+      md5: afd37cf9e33415580777154d66bff98a
+      size: 3271415
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H48_seed1024_pretrained.pt
+      hash: md5
+      md5: e2f51adf7d028a9b979f0b8d3c7ec9de
+      size: 3271547
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H48_seed2026_pretrained.pt
+      hash: md5
+      md5: b3082793802f8b1310b6d734629fa0ab
+      size: 3271547
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H48_seed42_pretrained.pt
+      hash: md5
+      md5: afd37cf9e33415580777154d66bff98a
+      size: 3271415
+    - path: outputs/checkpoints/global/patchtst_multivariate_H96_pretrained.pt
+      hash: md5
+      md5: 25df44458262a00796903627c65e32f8
+      size: 4181499
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H96_seed1024_pretrained.pt
+      hash: md5
+      md5: 25df44458262a00796903627c65e32f8
+      size: 4181499
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H96_seed2026_pretrained.pt
+      hash: md5
+      md5: 207e0d0bec93ccf495b0face0e6d09d8
+      size: 4181499
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H96_seed42_pretrained.pt
+      hash: md5
+      md5: 73b668154dab71f4402329cb3bfbdc16
+      size: 4181367
+    - path: outputs/checkpoints/global/patchtst_univariate_H24_pretrained.pt
+      hash: md5
+      md5: cc7a73c0bab01c4f2065e9df24fb9537
+      size: 2821900
+    - path: 
+        outputs/checkpoints/global/patchtst_univariate_H24_seed1024_pretrained.pt
+      hash: md5
+      md5: cc7a73c0bab01c4f2065e9df24fb9537
+      size: 2821900
+    - path: 
+        outputs/checkpoints/global/patchtst_univariate_H24_seed2026_pretrained.pt
+      hash: md5
+      md5: 78062095d7aa78629bf98e09daeea093
+      size: 2821900
+    - path: 
+        outputs/checkpoints/global/patchtst_univariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 2a2f2fa42b4a2fa38eada481807d246d
+      size: 2821790
+    - path: outputs/checkpoints/global/scaler_12stations_univariate.joblib
+      hash: md5
+      md5: 5e7da4667e1ef4a0d4d2fc3a9aa6da30
+      size: 879
+  xai_shap:
+    cmd: python -m src.xai.shap_explainer --config configs/default.yaml --num-bg
+      50 --num-eval 50
+    deps:
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: data/preprocess/train.csv
+      hash: md5
+      md5: 8f97f98c75144848c280ff5b08594f4d
+      size: 189503818
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 19e3b72e4c31972cb7b574c0566226fd
+      size: 3074679
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 329631c10cc335f8208d59ac7acf91c4
+      size: 1839
+    - path: src/mlops/artifact_resolver.py
+      hash: md5
+      md5: a5567a20f52e6afa918b900971607feb
+      size: 17131
+    - path: src/xai/shap_explainer.py
+      hash: md5
+      md5: 164229727ecb10ea6305d5d4a0b40b30
+      size: 26396
+    outs:
+    - path: outputs/reports/shap_beeswarm_summary.png
+      hash: md5
+      md5: 1339d5fb8094b1d645df248d12ec6ec4
+      size: 122066
+    - path: outputs/reports/shap_domain_groups.png
+      hash: md5
+      md5: f8ae0fad9bf6bb85469caaebb371ae51
+      size: 100774
+    - path: outputs/reports/shap_global_importance.json
+      hash: md5
+      md5: 7aa9d4fca38833b8b8e43b00d1b2c1b5
+      size: 2088
+    - path: outputs/reports/shap_global_importance.png
+      hash: md5
+      md5: f90067124d7d03eec4c0c285cf50da6c
+      size: 100865
+    - path: outputs/reports/shap_temporal_profile.png
+      hash: md5
+      md5: 0865413c6aa6a51f85160ef8ef2e7484
+      size: 127765
+  xai_ig:
+    cmd: python -m src.xai.ig_explainer --config configs/default.yaml 
+      --num-samples 30 --n-steps 30
+    deps:
+    - path: data/preprocess/test.csv
+      hash: md5
+      md5: bed033e9b3342bc22122abb7ead4281e
+      size: 33104875
+    - path: 
+        outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt
+      hash: md5
+      md5: 19e3b72e4c31972cb7b574c0566226fd
+      size: 3074679
+    - path: outputs/checkpoints/global/scaler_12stations_multivariate.joblib
+      hash: md5
+      md5: 329631c10cc335f8208d59ac7acf91c4
+      size: 1839
+    - path: src/mlops/artifact_resolver.py
+      hash: md5
+      md5: a5567a20f52e6afa918b900971607feb
+      size: 17131
+    - path: src/xai/ig_explainer.py
+      hash: md5
+      md5: b4105d2989f9b6098cf851493efc8bdf
+      size: 26395
+    outs:
+    - path: outputs/reports/ig_smog_spike_heatmap.png
+      hash: md5
+      md5: 0437145eab06974d5c56252a6ef6655f
+      size: 118354
+    - path: outputs/reports/ig_smog_spikes_attribution.json
+      hash: md5
+      md5: 24e0e082207c3f2ac888442f7a5ea3c3
+      size: 2074
+    - path: outputs/reports/ig_spike_vs_normal_comparison.png
+      hash: md5
+      md5: ad01968c04be5a978a90315f3ed022ca
+      size: 90021
+    - path: outputs/reports/ig_temporal_attribution_curve.png
+      hash: md5
+      md5: aede404bd7550113f629bbcd6b2747c1
+      size: 103591
+    - path: outputs/reports/ig_wind_directions_breakdown.png
+      hash: md5
+      md5: 9dab9dd053424ea1ca3b95dc4a2f4018
+      size: 122169
+  mlops_sync:
+    cmd: python -m src.mlops.sync_experiments --config configs/default.yaml
+    deps:
+    - path: outputs/ablation/ablation_contracts.json
+      hash: md5
+      md5: 4ff59eb3aedf6274f47be1be358c95a5
+      size: 10276
+    - path: outputs/reports/before_vs_after_by_model_multivariate_H24.csv
+      hash: md5
+      md5: 88648a28abfe624e6927519598f935c2
+      size: 1682
+    - path: outputs/reports/global_pretrain_contracts_multivariate_H24.json
+      hash: md5
+      md5: d1a370c3d3667265ec48b8e19e0795ec
+      size: 2927
+    - path: outputs/reports/ig_smog_spikes_attribution.json
+      hash: md5
+      md5: 24e0e082207c3f2ac888442f7a5ea3c3
+      size: 2074
+    - path: outputs/reports/shap_global_importance.json
+      hash: md5
+      md5: 7aa9d4fca38833b8b8e43b00d1b2c1b5
+      size: 2088
+    - path: src/mlops/config.py
+      hash: md5
+      md5: b83d1456897f2fe12036f49dda09805c
+      size: 13146
+    - path: src/mlops/sync_experiments.py
+      hash: md5
+      md5: 08857a11c670c146fa8bd104e0663762
+      size: 47161
+    - path: src/mlops/tracker.py
+      hash: md5
+      md5: 2444520ab368dd024f1bd472049f6d01
+      size: 9199
+    params:
+      configs/default.yaml:
+        mlops:
+          dagshub_owner: ''
+          dagshub_repo: beijing-pm25-deeplearning
+          dagshub_username: ''
+          run_owner: ''
+          experiment_scope: official
+          dvc_remote_name: dagshub
+          dvc_protocol: s3
+          tracking_uri: ''
+          offline_fallback: true
+          local_tracking_uri: sqlite:///mlruns/mlflow.db
+          local_artifact_root: mlruns/artifacts
+          experiments:
+            pretrain: BPM25_Global_Pretraining
+            finetune: BPM25_Station_Finetuning
+            ablation_xai: BPM25_Ablation_And_XAI
+          registry:
+            enabled: true
+            model_prefix: BPM25
+            default_alias: candidate
+            champion_alias: champion
+            log_checkpoint_artifact: false
+            nested_runs: false
+    outs:
+    - path: outputs/reports/mlops_sync_summary.json
+      hash: md5
+      md5: 17d695b4c4d6e1e96097bc1ae0eb6501
+      size: 355
+  promote_champion:
+    cmd: python -m src.mlops.promoter --config configs/default.yaml
+    deps:
+    - path: outputs/ablation/ablation_contracts.json
+      hash: md5
+      md5: 4ff59eb3aedf6274f47be1be358c95a5
+      size: 10276
+    - path: outputs/reports/global_pretrain_summary_multivariate_H24.csv
+      hash: md5
+      md5: 47177dcf590440aef630f4d10d3eeaaf
+      size: 1935
+    - path: outputs/reports/mlops_sync_summary.json
+      hash: md5
+      md5: 17d695b4c4d6e1e96097bc1ae0eb6501
+      size: 355
+    - path: src/mlops/promoter.py
+      hash: md5
+      md5: d7e5b175ef8988e09005b8ded4e45e2b
+      size: 12790
+    params:
+      configs/default.yaml:
+        mlops.registry:
+          enabled: true
+          model_prefix: BPM25
+          default_alias: candidate
+          champion_alias: champion
+          log_checkpoint_artifact: false
+          nested_runs: false
+    outs:
+    - path: outputs/reports/champion_registry.json
+      hash: md5
+      md5: 2d6fef5d9b3ec6fd7c19472fa7ac0a98
+      size: 3255
