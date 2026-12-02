@@ -103,14 +103,20 @@ class DagsHubPipelinePublisher:
         git_env["GIT_TERMINAL_PROMPT"] = "0"
 
         def _run_auth_git(args: List[str], check: bool = True) -> subprocess.CompletedProcess:
-            return subprocess.run(
+            proc = subprocess.run(
                 ["git", "-c", f"http.extraHeader={auth_header}", *args],
                 cwd=git_root,
                 env=git_env,
                 capture_output=True,
                 text=True,
-                check=check,
+                check=False,
             )
+            if check and proc.returncode != 0:
+                stderr_msg = (proc.stderr or proc.stdout or "").strip()
+                raise RuntimeError(
+                    f"Lệnh Git DagsHub `git {' '.join(args[:2])}` thất bại (exit={proc.returncode}): {stderr_msg}"
+                )
+            return proc
 
         try:
             rel_prefix = self.project_root.relative_to(git_root).as_posix()
@@ -126,13 +132,20 @@ class DagsHubPipelinePublisher:
             check=True,
         ).stdout.strip()
 
-        ls_main = _run_auth_git(["ls-remote", dagshub_git_url, "refs/heads/main"], check=False)
+        # Ưu tiên bám theo chính nhánh feature trên DagsHub (để push liên tiếp luôn fast-forward),
+        # chỉ fallback về `refs/heads/main` khi tạo nhánh lần đầu.
+        parent_ref = f"refs/heads/{branch}"
+        ls_parent = _run_auth_git(["ls-remote", dagshub_git_url, parent_ref], check=False)
+        if ls_parent.returncode != 0 or not ls_parent.stdout.strip():
+            parent_ref = "refs/heads/main"
+            ls_parent = _run_auth_git(["ls-remote", dagshub_git_url, parent_ref], check=False)
+
         parent_args: List[str] = []
         target_sha = ""
 
-        if ls_main.returncode == 0 and ls_main.stdout.strip():
-            remote_main_sha = ls_main.stdout.strip().split()[0]
-            _run_auth_git(["fetch", dagshub_git_url, "refs/heads/main"])
+        if ls_parent.returncode == 0 and ls_parent.stdout.strip():
+            remote_parent_sha = ls_parent.stdout.strip().split()[0]
+            _run_auth_git(["fetch", dagshub_git_url, parent_ref])
             remote_tree = subprocess.run(
                 ["git", "rev-parse", "FETCH_HEAD^{tree}"],
                 cwd=git_root,
@@ -141,9 +154,9 @@ class DagsHubPipelinePublisher:
                 check=True,
             ).stdout.strip()
             if remote_tree == local_tree:
-                target_sha = remote_main_sha
+                target_sha = remote_parent_sha
             else:
-                parent_args = ["-p", remote_main_sha]
+                parent_args = ["-p", remote_parent_sha]
 
         if not target_sha:
             local_head_short = subprocess.run(
