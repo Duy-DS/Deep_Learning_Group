@@ -120,19 +120,32 @@ finetune:
   models:
     - "patchtst"
   ckpt_source: "wp03"
+  strategy: "head_only"
+  benchmark_strategies: false
+  strategies:
+    - "head_only"
+    - "discriminative_lr"
+    - "gradual_unfreeze"
+    - "lora_l2sp"
   stride: 24
   batch_size: 16
-  epochs: 1
-  patience: 1
-  lr: 5.0e-5
-  backbone_lr_ratio: 0.1
-  weight_decay: 2.0e-2
+  epochs: 2
+  stage1_epochs: 1
+  unfreeze_top_layers: 1
+  patience: 2
+  lr: 1.5e-4
+  backbone_lr_ratio: 0.05
+  weight_decay: 1.0e-3
+  l2sp_alpha: 1.0e-3
+  lora_rank: 2
+  lora_alpha: 4.0
+  lora_dropout: 0.0
   freeze_backbone: true
   unfreeze_backbone: false
   val_selection_mode: "balanced_dev"
   seed: 42
-  loss_type: "peak_shape"
-  loss_fn: "peak_shape"
+  loss_type: "mse"
+  loss_fn: "mse"
   huber_delta: 2.5
   peak_threshold_z: 0.84
   peak_alpha: 0.15

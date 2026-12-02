@@ -133,19 +133,32 @@ finetune:
     - "informer"
     - "patchtst"
   ckpt_source: "wp03"                  # "wp03" (Global Pretrained) | "wp02" (BaselineTrainer)
-  stride: 4                            # Khớp nhịp cửa sổ train_stride=4 chống overfit từng trạm
-  batch_size: 256
+  strategy: "head_only"                # "head_only" | "discriminative_lr" | "gradual_unfreeze" | "lora_l2sp" | "hybrid"
+  benchmark_strategies: false          # Bật true hoặc truyền --benchmark-strategies để chạy đối chứng 4 phương pháp (Cách B)
+  strategies:
+    - "head_only"
+    - "discriminative_lr"
+    - "gradual_unfreeze"
+    - "lora_l2sp"
+  stride: 2                            # Tăng mật độ mẫu cho từng trạm riêng lẻ (~12k cửa sổ/trạm)
+  batch_size: 64                       # Đủ số bước cập nhật/epoch cho dữ liệu 1 trạm
   epochs: 15
+  stage1_epochs: 4                     # Pha 1 (Gradual Unfreezing / Hybrid): chỉ huấn luyện head
+  unfreeze_top_layers: 1               # Pha 2: mở khóa thêm tầng Encoder/LSTM trên cùng
   patience: 5
-  lr: 5.0e-5                           # LR êm cho head/adapter của trạm tránh vượt điểm tối ưu toàn cục
-  backbone_lr_ratio: 0.1               # Khi unfreeze_backbone=true, backbone học chậm 10x so với head
-  weight_decay: 2.0e-2
-  freeze_backbone: true                # Đóng băng encoder sâu, mở khóa đúng head + adapter
+  lr: 1.5e-4                           # LR tối ưu cho head/adapter với loss MSE đồng nhất
+  backbone_lr_ratio: 0.05              # Khi mở khóa backbone, backbone học chậm 20x so với head
+  weight_decay: 1.0e-3                 # Giảm decay nhẹ tránh kéo trọng số pretrain về 0
+  l2sp_alpha: 1.0e-3                   # Hệ số phạt L2-SP giữ trọng số trạm bám gần pretrain
+  lora_rank: 4                         # Hạng LoRA bậc thấp cho các lớp Attention
+  lora_alpha: 8.0                      # Hệ số tỷ lệ LoRA
+  lora_dropout: 0.05
+  freeze_backbone: true                # Tương thích ngược với CLI cũ (--unfreeze-backbone)
   unfreeze_backbone: false
   val_selection_mode: "balanced_dev"   # Tránh overfit vào riêng tập dev mùa hè của trạm
   seed: 42
-  loss_type: "peak_shape"
-  loss_fn: "peak_shape"
+  loss_type: "mse"                     # Đồng nhất với eval_criterion (nn.MSELoss) khắc phục lỗi 0/12 trạm
+  loss_fn: "mse"
   huber_delta: 2.5
   peak_threshold_z: 0.84
   peak_alpha: 0.15
@@ -185,7 +198,7 @@ models:
     factor: 5
     label_len: 48
     dropout: 0.25
-    lr: 2.0e-4
+    lr: 1.0e-4                         # Hạ LR ổn định đa seed (giảm độ lệch giữa 3 seeds)
     activation: "gelu"
     attention_type: "probsparse"
     deterministic_eval: true
@@ -201,7 +214,7 @@ models:
     factor: 96
     label_len: 48
     dropout: 0.25
-    lr: 2.0e-4
+    lr: 1.0e-4
     activation: "gelu"
     attention_type: "full"
     deterministic_eval: true
@@ -210,8 +223,8 @@ models:
   lstm:
     hidden_size: 128
     num_layers: 2
-    dropout: 0.30
-    lr: 3.0e-4
+    dropout: 0.35                      # Tăng dropout nhẹ và hạ LR chống overfit đa biến 31 kênh
+    lr: 1.5e-4
     use_revin: false
     use_revin_wrapper: false           # Tắt wrapper RevIN mặc định sau StandardScaler
   dlinear:

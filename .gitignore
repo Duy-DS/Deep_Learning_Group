@@ -1,0 +1,11 @@
+# Môi trường ảo & cấu hình cục bộ cấp monorepo
+.venv/
+venv/
+env/
+.vscode/
+.ipython/
+.jupyter-config/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env

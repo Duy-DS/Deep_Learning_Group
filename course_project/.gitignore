@@ -20,13 +20,16 @@ checkpoints/
 weights/
 backups/
 
-# Môi trường ảo & Biến môi trường (Bảo vệ bí mật .env, giữ .env.example)
+# Môi trường ảo & Biến môi trường (Bảo vệ bí mật .env, .dvc/config.local; giữ .env.example)
 venv/
 .venv/
 env/
 .env
 .env.*
 !.env.example
+.dvc/config.local
+.dvc/cache/
+.dvc/tmp/
 
 # Giữ khung thư mục dữ liệu bằng .gitkeep
 data/raw/*
