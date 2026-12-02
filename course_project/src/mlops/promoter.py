@@ -136,6 +136,10 @@ class ChampionPromoter:
             ("promotion_status", "champion"),
             ("champion_mse_mean", f"{mse_mean:.6f}"),
             ("promoted_git_commit", git_commit),
+            (
+                "promoted_by",
+                self.tracker.config.normalized_run_owner or self.tracker.config.auth_username or "unknown",
+            ),
         ):
             try:
                 client.set_model_version_tag(
@@ -149,21 +153,35 @@ class ChampionPromoter:
 
         return version_str
 
-    def promote_all(self, force: bool = False) -> Dict[str, Dict[str, Any]]:
+    def promote_all(self, force: bool = False) -> Dict[str, Any]:
         """Quét toàn bộ bảng `global_pretrain_summary_*` và thực thi cổng thăng hạng `champion`.
 
+        Khi `experiment_scope == "personal"` và `force=False`, cổng tự động CHẶN việc
+        ghi đè `champion` trên DagsHub Registry và `champion_registry.json` để bảo vệ
+        bảng chính thức trong lúc nhiều thành viên đang debug riêng.
+
         Tham số:
-            force: Nếu True, buộc ghi đè champion hiện hành ngay cả khi MSE không giảm.
+            force: Nếu True, buộc ghi đè champion hiện hành ngay cả khi MSE không giảm hoặc đang ở scope personal.
 
         Trả về:
-            Dict ánh xạ từng khóa `{mode}_H{horizon}` tới quyết định thăng hạng và chỉ số chi tiết.
+            Dict ánh xạ từng khóa `{mode}_H{horizon}` tới quyết định thăng hạng (hoặc trạng thái skipped).
         """
+        cfg = self.tracker.config
+        if cfg.experiment_scope == "personal" and not force:
+            return {
+                "skipped": True,
+                "reason": "personal_scope_blocks_champion_promotion",
+                "run_owner": cfg.normalized_run_owner,
+                "experiment_scope": cfg.experiment_scope,
+            }
+
         self.tracker.configure()
         existing_registry = self.load_registry()
         updated_registry: Dict[str, Dict[str, Any]] = dict(existing_registry)
         results: Dict[str, Dict[str, Any]] = {}
         git_commit = self._get_git_commit()
-        reg_prefix = self.tracker.config.registry.model_prefix
+        reg_prefix = cfg.registry.model_prefix
+        promoted_by = cfg.normalized_run_owner or cfg.auth_username or "unknown"
 
         summary_files = sorted(self.report_dir.glob("global_pretrain_summary_*_H*.csv"))
         for summary_csv in summary_files:
@@ -234,6 +252,7 @@ class ChampionPromoter:
                     "scaler_path": scaler_rel,
                     "previous_mse_mean": round(prev_mse, 6) if prev_mse is not None else None,
                     "git_commit": git_commit,
+                    "promoted_by": promoted_by,
                     "promoted_at_utc": datetime.now(timezone.utc).isoformat(),
                 }
                 updated_registry[key] = entry
@@ -269,9 +288,25 @@ def main() -> None:
         action="store_true",
         help="Buộc ghi đè champion hiện hành theo bảng summary mới nhất.",
     )
+    parser.add_argument(
+        "--run-owner",
+        type=str,
+        default=None,
+        help="Ghi đè định danh người chạy (vd: vy, duy, toan).",
+    )
+    parser.add_argument(
+        "--scope",
+        choices=["official", "personal"],
+        default=None,
+        help="Ghi đè phạm vi đồng bộ ('personal' sẽ tự chặn ghi đè champion trừ khi truyền --force).",
+    )
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
+    if args.run_owner is not None:
+        cfg.run_owner = args.run_owner
+    if args.scope is not None:
+        cfg.experiment_scope = args.scope
     tracker = DagsHubMLflowTracker(config=cfg, project_root=Path.cwd())
     promoter = ChampionPromoter(
         tracker=tracker, project_root=Path.cwd(), output_dir=args.output_dir

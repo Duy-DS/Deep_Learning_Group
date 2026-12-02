@@ -49,9 +49,25 @@ def main() -> None:
         action="store_true",
         help="Cho phép mirror Git lên nhánh DagsHub; nhánh main luôn bị cấm.",
     )
+    parser.add_argument(
+        "--run-owner",
+        type=str,
+        default=None,
+        help="Định danh người chạy (vd: vy, duy, toan) để tách riêng experiment & alias.",
+    )
+    parser.add_argument(
+        "--scope",
+        choices=["official", "personal"],
+        default=None,
+        help="Phạm vi đẩy: 'personal' (ngăn riêng để debug, chặn champion) hoặc 'official' (bảng chính thức).",
+    )
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
+    if args.run_owner is not None:
+        cfg.run_owner = args.run_owner
+    if args.scope is not None:
+        cfg.experiment_scope = args.scope
     publisher = DagsHubPipelinePublisher(
         config=cfg,
         project_root=PROJECT_ROOT,

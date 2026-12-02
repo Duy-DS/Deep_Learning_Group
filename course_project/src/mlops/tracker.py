@@ -85,7 +85,7 @@ class DagsHubMLflowTracker:
 
         if self.config.has_remote_credentials:
             remote_uri = self.config.resolved_remote_tracking_uri
-            os.environ["MLFLOW_TRACKING_USERNAME"] = self.config.dagshub_owner.strip()
+            os.environ["MLFLOW_TRACKING_USERNAME"] = self.config.auth_username
             os.environ["MLFLOW_TRACKING_PASSWORD"] = self.config.dagshub_token.strip()
             try:
                 return self._configure_remote_with_fallback()

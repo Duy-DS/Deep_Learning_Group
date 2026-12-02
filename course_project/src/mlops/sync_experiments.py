@@ -340,17 +340,22 @@ class ExperimentSyncer:
 
         run_info = client.get_run(run_id).info
         model_source = f"{run_info.artifact_uri}/model_bundle"
+        cfg = self.tracker.config
+        mv_tags: Dict[str, str] = {
+            "git_commit": git_commit,
+            "sync_fingerprint": fingerprint,
+            "mode": mode,
+            "horizon": str(horizon),
+            "bpm25.scope": cfg.experiment_scope,
+        }
+        if cfg.normalized_run_owner:
+            mv_tags["bpm25.owner"] = cfg.normalized_run_owner
         try:
             mv = client.create_model_version(
                 name=registered_name,
                 source=model_source,
                 run_id=run_id,
-                tags={
-                    "git_commit": git_commit,
-                    "sync_fingerprint": fingerprint,
-                    "mode": mode,
-                    "horizon": str(horizon),
-                },
+                tags=mv_tags,
                 await_creation_for=0,
             )
         except MlflowException as reg_err:
@@ -361,11 +366,12 @@ class ExperimentSyncer:
             )
             return None
 
-        if reg_cfg.default_alias:
+        target_alias = cfg.resolve_candidate_alias()
+        if target_alias:
             try:
                 client.set_registered_model_alias(
                     name=registered_name,
-                    alias=reg_cfg.default_alias,
+                    alias=target_alias,
                     version=mv.version,
                 )
             except MlflowException:
@@ -373,6 +379,14 @@ class ExperimentSyncer:
                 pass
 
         return f"{registered_name}:v{mv.version}"
+
+    def _owner_tags(self) -> Dict[str, str]:
+        """Trả về bộ tag định danh người chạy & phạm vi (`personal`/`official`) cho mọi MLflow run."""
+        cfg = self.tracker.config
+        tags: Dict[str, str] = {"bpm25.scope": cfg.experiment_scope}
+        if cfg.normalized_run_owner:
+            tags["bpm25.owner"] = cfg.normalized_run_owner
+        return tags
 
     def sync_pretraining(
         self, force: bool = False, horizons: Optional[Sequence[int]] = None
@@ -386,7 +400,8 @@ class ExperimentSyncer:
         Trả về:
             Dict chứa số lượng run đã đồng bộ (`synced`), bỏ qua (`skipped`) và danh sách model đã đăng ký.
         """
-        exp_id = self.tracker.ensure_experiment(self.tracker.config.experiments.pretrain)
+        cfg = self.tracker.config
+        exp_id = self.tracker.ensure_experiment(cfg.resolve_experiment_name("pretrain"))
         git_commit = self._get_git_commit()
         summary_files = sorted(self.report_dir.glob("global_pretrain_summary_*_H*.csv"))
         allowed_horizons = set(horizons) if horizons else None
@@ -443,7 +458,7 @@ class ExperimentSyncer:
                     skipped += 1
                     continue
 
-                run_name = f"pretrain_{model_name}_{mode}_H{horizon}"
+                run_name = cfg.format_run_name(f"pretrain_{model_name}_{mode}_H{horizon}")
                 print(f"[MLFLOW SYNC] Đang đẩy Pretrain: {run_name} (fp={fingerprint})", flush=True)
                 with mlflow.start_run(experiment_id=exp_id, run_name=run_name) as parent_run:
                     params: Dict[str, Any] = {
@@ -488,6 +503,7 @@ class ExperimentSyncer:
                             "horizon": str(horizon),
                             "git_commit": git_commit,
                             "sync_fingerprint": fingerprint,
+                            **self._owner_tags(),
                         },
                     )
 
@@ -603,7 +619,8 @@ class ExperimentSyncer:
 
     def sync_finetuning(self, force: bool = False) -> Dict[str, Any]:
         """Đồng bộ kết quả Station-Specific Fine-tuning (Parent theo mô hình + Nested 12 trạm)."""
-        exp_id = self.tracker.ensure_experiment(self.tracker.config.experiments.finetune)
+        cfg = self.tracker.config
+        exp_id = self.tracker.ensure_experiment(cfg.resolve_experiment_name("finetune"))
         git_commit = self._get_git_commit()
         model_files = sorted(self.report_dir.glob("before_vs_after_by_model*_H*.csv"))
 
@@ -618,6 +635,12 @@ class ExperimentSyncer:
             station_csv = self.report_dir / model_csv.name.replace(
                 "before_vs_after_by_model", "before_vs_after_by_station"
             )
+            bench_summary_csv = self.report_dir / model_csv.name.replace(
+                "before_vs_after_by_model", "finetune_strategy_benchmark_summary"
+            )
+            bench_detail_csv = self.report_dir / model_csv.name.replace(
+                "before_vs_after_by_model", "finetune_strategy_benchmark_by_station"
+            )
             df_station = pd.read_csv(station_csv) if station_csv.exists() else pd.DataFrame()
 
             for _, row in df_model.iterrows():
@@ -627,7 +650,11 @@ class ExperimentSyncer:
                 ckpt_source = str(row.get("ckpt_source", "wp03")).strip().lower()
 
                 fingerprint = self._compute_fingerprint(
-                    files=[model_csv, station_csv if station_csv.exists() else None],
+                    files=[
+                        model_csv,
+                        station_csv if station_csv.exists() else None,
+                        bench_summary_csv if bench_summary_csv.exists() else None,
+                    ],
                     meta={
                         "stage": "finetune",
                         "ckpt_source": ckpt_source,
@@ -641,7 +668,9 @@ class ExperimentSyncer:
                     skipped += 1
                     continue
 
-                run_name = f"finetune_{model_name}_{ckpt_source}_{mode}_H{horizon}"
+                run_name = cfg.format_run_name(
+                    f"finetune_{model_name}_{ckpt_source}_{mode}_H{horizon}"
+                )
                 print(f"[MLFLOW SYNC] Đang đẩy Finetune: {run_name} (fp={fingerprint})", flush=True)
                 with mlflow.start_run(experiment_id=exp_id, run_name=run_name) as ft_parent:
                     ft_metrics: Dict[str, float] = {}
@@ -663,16 +692,22 @@ class ExperimentSyncer:
                             if val is not None:
                                 ft_metrics[col] = val
 
+                    ft_params: Dict[str, Any] = {
+                        "model": model_name,
+                        "ckpt_source": ckpt_source,
+                        "mode": mode,
+                        "horizon": horizon,
+                        "freeze_backbone": str(row.get("freeze_backbone", True)),
+                        "stations_improved": str(row.get("stations_improved", "")),
+                    }
+                    if "strategy_mode" in df_model.columns and pd.notna(row.get("strategy_mode")):
+                        ft_params["strategy_mode"] = str(row["strategy_mode"])
+                    if "dominant_strategy" in df_model.columns and pd.notna(row.get("dominant_strategy")):
+                        ft_params["dominant_strategy"] = str(row["dominant_strategy"])
+
                     self._log_batch_fields(
                         run_id=ft_parent.info.run_id,
-                        params={
-                            "model": model_name,
-                            "ckpt_source": ckpt_source,
-                            "mode": mode,
-                            "horizon": horizon,
-                            "freeze_backbone": str(row.get("freeze_backbone", True)),
-                            "stations_improved": str(row.get("stations_improved", "")),
-                        },
+                        params=ft_params,
                         metrics=ft_metrics,
                         tags={
                             "pipeline_stage": "station_finetuning",
@@ -682,12 +717,17 @@ class ExperimentSyncer:
                             "horizon": str(horizon),
                             "git_commit": git_commit,
                             "sync_fingerprint": fingerprint,
+                            **self._owner_tags(),
                         },
                     )
 
                     mlflow.log_artifact(str(model_csv), artifact_path="reports")
                     if station_csv.exists():
                         mlflow.log_artifact(str(station_csv), artifact_path="reports")
+                    if bench_summary_csv.exists():
+                        mlflow.log_artifact(str(bench_summary_csv), artifact_path="reports")
+                    if bench_detail_csv.exists():
+                        mlflow.log_artifact(str(bench_detail_csv), artifact_path="reports")
 
                     if not df_station.empty and "model" in df_station.columns:
                         st_sub = df_station[df_station["model"].astype(str).str.lower() == model_name]
@@ -762,7 +802,8 @@ class ExperimentSyncer:
 
     def sync_ablation_and_xai(self, force: bool = False) -> Dict[str, Any]:
         """Đồng bộ toàn bộ báo cáo Ablation Studies (RQ1/RQ2) và kết quả XAI SHAP/IG (RQ3)."""
-        exp_id = self.tracker.ensure_experiment(self.tracker.config.experiments.ablation_xai)
+        cfg = self.tracker.config
+        exp_id = self.tracker.ensure_experiment(cfg.resolve_experiment_name("ablation_xai"))
         git_commit = self._get_git_commit()
 
         ablation_files = (
@@ -791,13 +832,15 @@ class ExperimentSyncer:
         if not force and self._fingerprint_exists(exp_id, fingerprint):
             return {"synced": 0, "skipped": 1}
 
+        ab_run_name = cfg.format_run_name("ablation_and_xai_snapshot")
         print(f"[MLFLOW SYNC] Đang đẩy Ablation & XAI ({len(all_files)} tệp, fp={fingerprint})", flush=True)
-        with mlflow.start_run(experiment_id=exp_id, run_name="ablation_and_xai_snapshot"):
+        with mlflow.start_run(experiment_id=exp_id, run_name=ab_run_name):
             mlflow.set_tags(
                 {
                     "pipeline_stage": "ablation_and_xai",
                     "git_commit": git_commit,
                     "sync_fingerprint": fingerprint,
+                    **self._owner_tags(),
                 }
             )
             mlflow.log_params(
@@ -863,6 +906,8 @@ class ExperimentSyncer:
         result: Dict[str, Any] = {
             "tracking_uri": uri,
             "is_remote": self.tracker.is_remote,
+            "run_owner": self.tracker.config.normalized_run_owner,
+            "experiment_scope": self.tracker.config.experiment_scope,
             "git_commit": self._get_git_commit(),
             "synced_at_utc": datetime.now(timezone.utc).isoformat(),
             "stages": {},
@@ -926,6 +971,18 @@ def main() -> None:
         default=Path("outputs/reports/mlops_sync_summary.json"),
         help="Đường dẫn lưu tóm tắt kết quả đồng bộ JSON.",
     )
+    parser.add_argument(
+        "--run-owner",
+        type=str,
+        default=None,
+        help="Định danh người chạy (vd: vy, duy, toan) để tách experiment & gắn tag/alias.",
+    )
+    parser.add_argument(
+        "--scope",
+        choices=["official", "personal"],
+        default=None,
+        help="Phạm vi đồng bộ: 'personal' = tách ngăn Experiment theo RUN_OWNER; 'official' = bảng chính thức.",
+    )
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
@@ -933,6 +990,10 @@ def main() -> None:
         cfg.registry.nested_runs = True
     if args.upload_weights:
         cfg.registry.log_checkpoint_artifact = True
+    if args.run_owner is not None:
+        cfg.run_owner = args.run_owner
+    if args.scope is not None:
+        cfg.experiment_scope = args.scope
     tracker = DagsHubMLflowTracker(config=cfg, project_root=Path.cwd())
     syncer = ExperimentSyncer(
         tracker=tracker, project_root=Path.cwd(), output_dir=args.output_dir

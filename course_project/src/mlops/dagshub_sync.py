@@ -95,7 +95,9 @@ class DagsHubPipelinePublisher:
 
         git_root = self._find_git_root()
         dagshub_git_url = f"https://dagshub.com/{owner}/{repo}.git"
-        basic = base64.b64encode(f"{owner}:{token}".encode("utf-8")).decode("ascii")
+        basic = base64.b64encode(
+            f"{self.config.auth_username}:{token}".encode("utf-8")
+        ).decode("ascii")
         auth_header = f"AUTHORIZATION: Basic {basic}"
         git_env = dict(os.environ)
         git_env["GIT_TERMINAL_PROMPT"] = "0"
