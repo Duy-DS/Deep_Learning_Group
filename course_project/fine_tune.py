@@ -18,6 +18,7 @@ import argparse
 import gc
 import json
 import math
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
@@ -30,6 +31,13 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from src.data_pipeline.dataset import make_sliding_windows
 from src.data_pipeline.preprocess import TARGET_COL
+from src.training.finetune_strategies import (
+    BENCHMARK_FOUR_STRATEGIES,
+    VALID_FINETUNE_STRATEGIES,
+    FineTuneStrategyConfigurator,
+    L2SPRegularizer,
+    LoRAAdapterManager,
+)
 from training_loop import (
     ALL_SPLITS,
     ALL_SUPPORTED_MODELS,
@@ -382,6 +390,72 @@ def resolve_pretrained_checkpoint(
     return candidates[0]
 
 
+def _train_one_epoch_finetune(
+    model: nn.Module,
+    dataloader: DataLoader,
+    criterion: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+    scaler: torch.amp.GradScaler,
+    scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+    max_grad_norm: float = 1.0,
+    max_batches: Optional[int] = None,
+    l2sp_regularizer: Optional[L2SPRegularizer] = None,
+) -> float:
+    """Huấn luyện 1 epoch fine-tuning, hỗ trợ cộng thêm phạt L2-SP kéo trọng số về điểm pretrain."""
+    if l2sp_regularizer is None or l2sp_regularizer.alpha <= 0.0:
+        return train_one_epoch(
+            model=model,
+            dataloader=dataloader,
+            criterion=criterion,
+            optimizer=optimizer,
+            device=device,
+            scaler=scaler,
+            scheduler=scheduler,
+            max_grad_norm=max_grad_norm,
+            max_batches=max_batches,
+        )
+
+    model.train()
+    use_amp = device.type == "cuda"
+    total_loss = 0.0
+    total_samples = 0
+
+    for batch_idx, (batch_x, batch_y) in enumerate(dataloader):
+        if max_batches is not None and batch_idx >= max_batches:
+            break
+        batch_x = batch_x.to(device, non_blocking=True)
+        batch_y = batch_y.to(device, non_blocking=True)
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+            preds = model(batch_x)
+            if preds.ndim == 3 and preds.size(-1) == 1 and batch_y.ndim == 2:
+                preds_loss = preds.squeeze(-1)
+            else:
+                preds_loss = preds
+            base_loss = criterion(preds_loss, batch_y)
+            l2sp_pen = l2sp_regularizer.compute_penalty(model)
+            loss = base_loss + l2sp_pen
+
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(
+            [p for p in model.parameters() if p.requires_grad], max_grad_norm
+        )
+        scaler.step(optimizer)
+        scaler.update()
+
+        if scheduler is not None:
+            scheduler.step()
+
+        bsz = batch_x.size(0)
+        total_loss += float(loss.detach().item()) * bsz
+        total_samples += bsz
+
+    return total_loss / max(1, total_samples)
+
+
 def finetune_single_station(
     model_name: str,
     station: str,
@@ -393,11 +467,11 @@ def finetune_single_station(
     horizon: int = 24,
     mode: str = "multivariate",
     epochs: int = 15,
-    lr: float = 5e-5,
-    backbone_lr_ratio: float = 0.1,
-    weight_decay: float = 1e-2,
+    lr: float = 1.5e-4,
+    backbone_lr_ratio: float = 0.05,
+    weight_decay: float = 1e-3,
     patience: int = 5,
-    loss_fn: str = "peak_shape",
+    loss_fn: str = "mse",
     huber_delta: float = 2.5,
     peak_threshold_z: float = 0.84,
     peak_alpha: float = 0.15,
@@ -405,6 +479,13 @@ def finetune_single_station(
     peak_max_weight: float = 3.0,
     val_selection_mode: str = "balanced_dev",
     freeze_backbone: bool = True,
+    strategy: Optional[str] = None,
+    stage1_epochs: int = 4,
+    unfreeze_top_layers: int = 1,
+    l2sp_alpha: float = 1e-3,
+    lora_rank: int = 4,
+    lora_alpha: float = 8.0,
+    lora_dropout: float = 0.05,
     model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
     target_mean: Optional[float] = None,
     target_scale: Optional[float] = None,
@@ -416,13 +497,30 @@ def finetune_single_station(
     metrics_calc: Optional[MetricsCalculator] = None,
     limit_train_batches: Optional[int] = None,
     limit_val_batches: Optional[int] = None,
+    ckpt_path_override: Optional[str | Path] = None,
+    log_suffix: str = "",
 ) -> Dict[str, object]:
     """
     Nạp trọng số nền (từ WP03 hoặc WP02), đo Zero-shot trên cả 4 tập,
-    Fine-tune trên 1 trạm với chọn checkpoint cân bằng mùa và đo lại cả 4 tập qua `MetricsCalculator`.
+    Fine-tune trên 1 trạm theo một trong 4 chiến lược (`head_only`, `discriminative_lr`,
+    `gradual_unfreeze`, `lora_l2sp`, hoặc `hybrid`) với chọn checkpoint cân bằng mùa
+    và tự động gộp LoRA về `nn.Linear` chuẩn trước khi lưu `.pt`.
     """
     set_seed(seed)
     calc = metrics_calc or MetricsCalculator()
+
+    resolved_strategy = (
+        str(strategy).strip().lower()
+        if strategy is not None
+        else ("head_only" if freeze_backbone else "discriminative_lr")
+    )
+    if resolved_strategy not in VALID_FINETUNE_STRATEGIES:
+        raise ValueError(
+            f"Chiến lược fine-tune không hợp lệ: '{resolved_strategy}'. "
+            f"Hợp lệ: {VALID_FINETUNE_STRATEGIES}"
+        )
+    effective_freeze = resolved_strategy == "head_only"
+
     pretrained_ckpt = Path(pretrained_ckpt)
     if not pretrained_ckpt.exists():
         raise FileNotFoundError(
@@ -439,14 +537,20 @@ def finetune_single_station(
     out_dir = Path(station_ckpt_dir) / station
     out_dir.mkdir(parents=True, exist_ok=True)
     ft_ckpt_path = (
-        out_dir / f"{model_name}_{source_tag}_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+        Path(ckpt_path_override)
+        if ckpt_path_override is not None
+        else (
+            out_dir / f"{model_name}_{source_tag}_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+        )
     )
+    ft_ckpt_path.parent.mkdir(parents=True, exist_ok=True)
 
     ft_log_dir = Path(log_dir)
     ft_log_dir.mkdir(parents=True, exist_ok=True)
+    suffix_part = f"_{log_suffix}" if log_suffix else ""
     ft_log_csv = (
         ft_log_dir
-        / f"finetune_{model_name}_{source_tag}_{station}_{mode}_H{horizon}_seed{seed}.csv"
+        / f"finetune_{model_name}_{source_tag}_{station}_{mode}_H{horizon}_seed{seed}{suffix_part}.csv"
     )
 
     ckpt_in_features = int(ckpt_meta.get("in_features", in_features))
@@ -549,19 +653,22 @@ def finetune_single_station(
         max_batches=limit_val_batches,
     )
 
-    best_val_score = compute_selection_score(
+    before_val_score = compute_selection_score(
         train_dev_mse=before_train_dev["mse"],
         dev_mse=before_dev["mse"],
         var_train_dev=var_train_dev,
         var_dev=var_dev,
         mode=val_selection_mode,
     )
+    best_val_score = before_val_score
     best_dev_loss = before_dev["loss"]
     best_epoch = 0
 
     def _save_station_ckpt(
         epoch_idx: int, dev_loss_val: float, val_score_val: float
     ) -> None:
+        # Luôn gộp LoRA về nn.Linear chuẩn trước khi lưu để bảo đảm strict=True cho WP04/WP05
+        clean_state_dict = LoRAAdapterManager.export_merged_state_dict(model)
         payload: Dict[str, object] = {
             "ckpt_source": source_tag,
             "use_wrappers": use_wrappers,
@@ -569,6 +676,7 @@ def finetune_single_station(
             "use_revin_wrapper": bool(ckpt_model_kwargs.get("use_revin_wrapper", False)),
             "val_selection_mode": val_selection_mode,
             "loss_fn": loss_fn,
+            "finetune_strategy": resolved_strategy,
             "model_name": model_name,
             "model_kwargs": ckpt_model_kwargs,
             "station": station,
@@ -581,7 +689,7 @@ def finetune_single_station(
             "best_epoch": epoch_idx,
             "best_dev_loss": dev_loss_val,
             "best_val_score": val_score_val,
-            "model_state_dict": model.state_dict(),
+            "model_state_dict": clean_state_dict,
         }
         if feature_cols is not None:
             payload["feature_cols"] = list(feature_cols)
@@ -593,30 +701,112 @@ def finetune_single_station(
         epoch_idx=0, dev_loss_val=best_dev_loss, val_score_val=best_val_score
     )
 
-    unfrozen_param_count = configure_trainable_layers(
-        model,
-        model_name=model_name,
-        freeze_backbone=freeze_backbone,
-        use_wrappers=use_wrappers,
+    head_keywords = _get_head_keywords(model_name)
+    l2sp_regularizer: Optional[L2SPRegularizer] = None
+    lora_injected_layers = 0
+    is_two_stage = resolved_strategy in {"gradual_unfreeze", "hybrid"}
+    effective_stage1_epochs = (
+        max(1, min(int(stage1_epochs), max(1, epochs - 1)))
+        if is_two_stage and epochs > 1
+        else 0
     )
-    param_groups = build_finetune_param_groups(
-        model=model,
-        model_name=model_name,
-        lr=lr,
-        weight_decay=weight_decay,
-        freeze_backbone=freeze_backbone,
-        backbone_lr_ratio=backbone_lr_ratio,
-    )
-    optimizer = torch.optim.AdamW(param_groups)
 
+    if resolved_strategy == "head_only":
+        unfrozen_param_count = configure_trainable_layers(
+            model,
+            model_name=model_name,
+            freeze_backbone=True,
+            use_wrappers=use_wrappers,
+        )
+        param_groups = build_finetune_param_groups(
+            model=model,
+            model_name=model_name,
+            lr=lr,
+            weight_decay=weight_decay,
+            freeze_backbone=True,
+            backbone_lr_ratio=backbone_lr_ratio,
+        )
+    elif resolved_strategy == "discriminative_lr":
+        unfrozen_param_count = configure_trainable_layers(
+            model,
+            model_name=model_name,
+            freeze_backbone=False,
+            use_wrappers=use_wrappers,
+        )
+        param_groups = build_finetune_param_groups(
+            model=model,
+            model_name=model_name,
+            lr=lr,
+            weight_decay=weight_decay,
+            freeze_backbone=False,
+            backbone_lr_ratio=backbone_lr_ratio,
+        )
+    elif resolved_strategy == "gradual_unfreeze":
+        # Pha 1: chỉ mở head để kéo bias/scale về đúng trạm trước khi mở tầng encoder cuối
+        unfrozen_param_count = FineTuneStrategyConfigurator.configure_head_only(
+            model=model,
+            model_name=model_name,
+            head_keywords=head_keywords,
+        )
+        param_groups = build_finetune_param_groups(
+            model=model,
+            model_name=model_name,
+            lr=lr,
+            weight_decay=weight_decay,
+            freeze_backbone=True,
+            backbone_lr_ratio=backbone_lr_ratio,
+        )
+    elif resolved_strategy == "lora_l2sp":
+        # Đóng băng backbone, mở head + gắn LoRA vào Attention và bật phạt L2-SP về theta_0
+        unfrozen_param_count, lora_injected_layers = (
+            FineTuneStrategyConfigurator.configure_lora_l2sp(
+                model=model,
+                model_name=model_name,
+                head_keywords=head_keywords,
+                rank=lora_rank,
+                alpha=lora_alpha,
+                lora_dropout=lora_dropout,
+            )
+        )
+        l2sp_regularizer = L2SPRegularizer(model=model, alpha=l2sp_alpha)
+        param_groups = build_finetune_param_groups(
+            model=model,
+            model_name=model_name,
+            lr=lr,
+            weight_decay=0.0,  # Tắt L2 về 0 vì đã có L2-SP kéo về theta_pretrain
+            freeze_backbone=False,
+            backbone_lr_ratio=1.0,  # LoRA và head đều học chung tốc độ tối ưu
+        )
+    else:  # hybrid: Pha 1 head + L2-SP, Pha 2 LoRA + mở tầng trên cùng + Discriminative LR + L2-SP
+        unfrozen_param_count = FineTuneStrategyConfigurator.configure_head_only(
+            model=model,
+            model_name=model_name,
+            head_keywords=head_keywords,
+        )
+        l2sp_regularizer = L2SPRegularizer(model=model, alpha=l2sp_alpha)
+        param_groups = build_finetune_param_groups(
+            model=model,
+            model_name=model_name,
+            lr=lr,
+            weight_decay=0.0,
+            freeze_backbone=True,
+            backbone_lr_ratio=backbone_lr_ratio,
+        )
+
+    optimizer = torch.optim.AdamW(param_groups)
     warmup_steps = max(1, len(station_loaders["train"]))
-    warmup_scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer,
-        lr_lambda=lambda step: min(1.0, float(step + 1) / float(warmup_steps)),
+    warmup_scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = (
+        torch.optim.lr_scheduler.LambdaLR(
+            optimizer,
+            lr_lambda=lambda step: min(1.0, float(step + 1) / float(warmup_steps)),
+        )
     )
-    plateau_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="min", factor=0.5, patience=2
+    plateau_scheduler: Optional[torch.optim.lr_scheduler.ReduceLROnPlateau] = (
+        torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=0.5, patience=2
+        )
     )
+    cosine_scheduler: Optional[torch.optim.lr_scheduler.CosineAnnealingLR] = None
     grad_scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
     if device.type == "cuda":
@@ -627,6 +817,8 @@ def finetune_single_station(
     history_rows = [
         {
             "epoch": 0,
+            "stage": 0,
+            "strategy": resolved_strategy,
             "train_loss": None,
             "train_mse": round(before_train["mse"], 6),
             "train_rmse": round(before_train["rmse"], 6),
@@ -640,9 +832,67 @@ def finetune_single_station(
     ]
 
     epochs_no_improve = 0
+    stage2_activated = False
     for epoch in range(1, epochs + 1):
-        step_sched = warmup_scheduler if epoch == 1 else None
-        train_loss = train_one_epoch(
+        # Kích hoạt Pha 2 cho gradual_unfreeze / hybrid ngay sau stage1_epochs
+        if is_two_stage and not stage2_activated and epoch == effective_stage1_epochs + 1:
+            stage2_activated = True
+            stage2_lr = lr * 0.5
+            if resolved_strategy == "gradual_unfreeze":
+                unfrozen_param_count = (
+                    FineTuneStrategyConfigurator.configure_gradual_unfreeze_stage2(
+                        model=model,
+                        model_name=model_name,
+                        head_keywords=head_keywords,
+                        top_layers=unfreeze_top_layers,
+                    )
+                )
+                stage2_groups = build_finetune_param_groups(
+                    model=model,
+                    model_name=model_name,
+                    lr=stage2_lr,
+                    weight_decay=weight_decay,
+                    freeze_backbone=False,
+                    backbone_lr_ratio=backbone_lr_ratio,
+                )
+            else:  # hybrid stage 2: mở tầng trên cùng + gắn LoRA + làm mới L2-SP
+                FineTuneStrategyConfigurator.configure_gradual_unfreeze_stage2(
+                    model=model,
+                    model_name=model_name,
+                    head_keywords=head_keywords,
+                    top_layers=unfreeze_top_layers,
+                )
+                lora_injected_layers = LoRAAdapterManager.inject(
+                    model=model,
+                    model_name=model_name,
+                    rank=lora_rank,
+                    alpha=lora_alpha,
+                    dropout=lora_dropout,
+                )
+                unfrozen_param_count = sum(
+                    p.numel() for p in model.parameters() if p.requires_grad
+                )
+                l2sp_regularizer = L2SPRegularizer(model=model, alpha=l2sp_alpha)
+                stage2_groups = build_finetune_param_groups(
+                    model=model,
+                    model_name=model_name,
+                    lr=stage2_lr,
+                    weight_decay=0.0,
+                    freeze_backbone=False,
+                    backbone_lr_ratio=backbone_lr_ratio,
+                )
+
+            optimizer = torch.optim.AdamW(stage2_groups)
+            warmup_scheduler = None
+            plateau_scheduler = None
+            rem_epochs = max(1, epochs - effective_stage1_epochs)
+            cosine_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=rem_epochs, eta_min=stage2_lr * 0.05
+            )
+            epochs_no_improve = 0
+
+        step_sched = warmup_scheduler if (epoch == 1 and warmup_scheduler is not None) else None
+        train_loss = _train_one_epoch_finetune(
             model=model,
             dataloader=station_loaders["train"],
             criterion=train_criterion,
@@ -651,6 +901,7 @@ def finetune_single_station(
             scaler=grad_scaler,
             scheduler=step_sched,
             max_batches=limit_train_batches,
+            l2sp_regularizer=l2sp_regularizer,
         )
         current_lr = optimizer.param_groups[0]["lr"]
         train_dev_metrics = evaluate(
@@ -676,12 +927,16 @@ def finetune_single_station(
             var_dev=var_dev,
             mode=val_selection_mode,
         )
-        if epoch > 1:
+        if cosine_scheduler is not None:
+            cosine_scheduler.step()
+        elif epoch > 1 and plateau_scheduler is not None:
             plateau_scheduler.step(val_score)
 
         history_rows.append(
             {
                 "epoch": epoch,
+                "stage": 2 if stage2_activated else 1,
+                "strategy": resolved_strategy,
                 "train_loss": round(train_loss, 6),
                 "train_mse": None,
                 "train_rmse": None,
@@ -706,7 +961,11 @@ def finetune_single_station(
             )
         else:
             epochs_no_improve += 1
-            if epochs_no_improve >= patience:
+            # Nếu ở Pha 1 của chiến lược 2 pha mà sớm hết patience, chuyển sang Pha 2 thay vì dừng hẳn
+            if is_two_stage and not stage2_activated and epochs_no_improve >= patience:
+                effective_stage1_epochs = epoch
+                epochs_no_improve = 0
+            elif epochs_no_improve >= patience:
                 break
 
     if device.type == "cuda":
@@ -718,9 +977,10 @@ def finetune_single_station(
 
     pd.DataFrame(history_rows).to_csv(ft_log_csv, index=False)
 
-    # Nạp lại checkpoint tốt nhất và đánh giá đầy đủ trên cả 4 tập
+    # Tháo dỡ LoRA về nn.Linear chuẩn trước khi nạp lại best_state_dict (strict=True)
+    LoRAAdapterManager.merge_and_unload(model)
     best_state_dict, _, _, _ = extract_state_dict(ft_ckpt_path, device)
-    model.load_state_dict(best_state_dict)
+    model.load_state_dict(best_state_dict, strict=True)
 
     after_train = evaluate(
         model,
@@ -775,14 +1035,14 @@ def finetune_single_station(
     )
 
     print(
-        f"  [{source_tag.upper()} | {model_name:<13} | {station:<14}] "
-        f"Test MSE: {before_test['mse']:.4f} -> {after_test['mse']:.4f} ({mse_gain_pct:+.2f}%) | "
-        f"RMSE: {before_test['rmse']:.4f} -> {after_test['rmse']:.4f} ({rmse_gain_pct:+.2f}%) | "
-        f"MAE: {before_test['mae']:.4f} -> {after_test['mae']:.4f} ({mae_gain_pct:+.2f}%) "
+        f"  [{source_tag.upper()} | {model_name:<13} | {station:<14} | {resolved_strategy:<17}] "
+        f"Val: {before_val_score:.4f}->{best_val_score:.4f} | "
+        f"Test MSE: {before_test['mse']:.4f}->{after_test['mse']:.4f} ({mse_gain_pct:+.2f}%) | "
+        f"MAE: {before_test['mae']:.4f}->{after_test['mae']:.4f} ({mae_gain_pct:+.2f}%) "
         f"[unfrozen={unfrozen_param_count:,}, best_ep={best_epoch}, {finetune_time_sec:.2f}s]"
     )
 
-    del model, optimizer, warmup_scheduler, plateau_scheduler, grad_scaler
+    del model, optimizer, warmup_scheduler, plateau_scheduler, cosine_scheduler, grad_scaler
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
@@ -792,9 +1052,13 @@ def finetune_single_station(
         "station": station,
         "mode": mode,
         "horizon": horizon,
-        "freeze_backbone": freeze_backbone,
+        "strategy": resolved_strategy,
+        "freeze_backbone": effective_freeze,
         "unfrozen_params": unfrozen_param_count,
+        "lora_layers": lora_injected_layers,
         "best_epoch": best_epoch,
+        "before_val_score": round(before_val_score, 6),
+        "best_val_score": round(best_val_score, 6),
         "finetune_time_sec": round(finetune_time_sec, 3),
         "peak_vram_mb": round(peak_vram_mb, 2),
         "before_train_mse": round(before_train["mse"], 6),
@@ -831,6 +1095,152 @@ def finetune_single_station(
     return rec
 
 
+def benchmark_finetune_strategies_single_station(
+    model_name: str,
+    station: str,
+    station_loaders: Dict[str, DataLoader],
+    pretrained_ckpt: str | Path,
+    in_features: int,
+    feature_cols: Optional[List[str]] = None,
+    lookback: int = 96,
+    horizon: int = 24,
+    mode: str = "multivariate",
+    strategies: Sequence[str] = BENCHMARK_FOUR_STRATEGIES,
+    epochs: int = 15,
+    stage1_epochs: int = 4,
+    unfreeze_top_layers: int = 1,
+    lr: float = 1.5e-4,
+    backbone_lr_ratio: float = 0.05,
+    weight_decay: float = 1e-3,
+    patience: int = 5,
+    loss_fn: str = "mse",
+    huber_delta: float = 2.5,
+    peak_threshold_z: float = 0.84,
+    peak_alpha: float = 0.15,
+    diff_weight: float = 0.05,
+    peak_max_weight: float = 3.0,
+    l2sp_alpha: float = 1e-3,
+    lora_rank: int = 4,
+    lora_alpha: float = 8.0,
+    lora_dropout: float = 0.05,
+    val_selection_mode: str = "balanced_dev",
+    model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
+    target_mean: Optional[float] = None,
+    target_scale: Optional[float] = None,
+    spike_threshold_ugm3: float = 150.0,
+    station_ckpt_dir: str | Path = "outputs/checkpoints/stations",
+    log_dir: str | Path = "outputs/logs",
+    seed: int = 42,
+    device: Optional[torch.device] = None,
+    metrics_calc: Optional[MetricsCalculator] = None,
+    limit_train_batches: Optional[int] = None,
+    limit_val_batches: Optional[int] = None,
+) -> Tuple[Dict[str, object], List[Dict[str, object]]]:
+    """Chạy đối chứng toàn bộ 4 chiến lược fine-tune (Cách B) cho 1 trạm và chọn bản thắng theo `balanced_dev`.
+
+    Tuyệt đối KHÔNG dùng tập `test` để chọn chiến lược (chống data leakage); chỉ chọn
+    theo `best_val_score` nhỏ nhất, sao chép checkpoint chiến thắng sang tệp chuẩn của trạm
+    và dọn các tệp checkpoint tạm của các chiến lược thua cuộc.
+    """
+    if not strategies:
+        raise ValueError("Danh sách chiến lược benchmark không được rỗng.")
+
+    device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    out_dir = Path(station_ckpt_dir) / station
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    strategy_records: List[Dict[str, object]] = []
+    temp_ckpts: List[Path] = []
+    for strat in strategies:
+        strat_clean = str(strat).strip().lower()
+        temp_ckpt = (
+            out_dir
+            / f"{model_name}_{mode}_H{horizon}_seed{seed}_strat_{strat_clean}.pt"
+        )
+        temp_ckpts.append(temp_ckpt)
+        rec = finetune_single_station(
+            model_name=model_name,
+            station=station,
+            station_loaders=station_loaders,
+            pretrained_ckpt=pretrained_ckpt,
+            in_features=in_features,
+            feature_cols=feature_cols,
+            lookback=lookback,
+            horizon=horizon,
+            mode=mode,
+            epochs=epochs,
+            lr=lr,
+            backbone_lr_ratio=backbone_lr_ratio,
+            weight_decay=weight_decay,
+            patience=patience,
+            loss_fn=loss_fn,
+            huber_delta=huber_delta,
+            peak_threshold_z=peak_threshold_z,
+            peak_alpha=peak_alpha,
+            diff_weight=diff_weight,
+            peak_max_weight=peak_max_weight,
+            val_selection_mode=val_selection_mode,
+            freeze_backbone=(strat_clean == "head_only"),
+            strategy=strat_clean,
+            stage1_epochs=stage1_epochs,
+            unfreeze_top_layers=unfreeze_top_layers,
+            l2sp_alpha=l2sp_alpha,
+            lora_rank=lora_rank,
+            lora_alpha=lora_alpha,
+            lora_dropout=lora_dropout,
+            model_configs=model_configs,
+            target_mean=target_mean,
+            target_scale=target_scale,
+            spike_threshold_ugm3=spike_threshold_ugm3,
+            station_ckpt_dir=station_ckpt_dir,
+            log_dir=log_dir,
+            seed=seed,
+            device=device,
+            metrics_calc=metrics_calc,
+            limit_train_batches=limit_train_batches,
+            limit_val_batches=limit_val_batches,
+            ckpt_path_override=temp_ckpt,
+            log_suffix=strat_clean,
+        )
+        strategy_records.append(rec)
+
+    # Chọn chiến lược thắng cuộc NGHIÊM NGẶT theo best_val_score (balanced_dev)
+    winner_idx = min(
+        range(len(strategy_records)),
+        key=lambda i: (
+            float(strategy_records[i]["best_val_score"]),
+            int(strategy_records[i]["unfrozen_params"]),
+            i,
+        ),
+    )
+    winner_rec = dict(strategy_records[winner_idx])
+    source_tag = str(winner_rec["ckpt_source"])
+    canonical_ckpt = (
+        out_dir / f"{model_name}_{source_tag}_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+    )
+    shutil.copy2(Path(str(winner_rec["checkpoint"])), canonical_ckpt)
+    winner_rec["checkpoint"] = str(canonical_ckpt)
+    winner_rec["selected_as_winner"] = True
+
+    for idx, rec in enumerate(strategy_records):
+        rec["selected_as_winner"] = idx == winner_idx
+        if idx == winner_idx:
+            rec["checkpoint"] = str(canonical_ckpt)
+
+    # Dọn các checkpoint tạm của 4 ứng viên sau khi đã lưu bản thắng cuộc vào đường dẫn chuẩn
+    for tmp_p in temp_ckpts:
+        if tmp_p.exists() and tmp_p.resolve() != canonical_ckpt.resolve():
+            tmp_p.unlink(missing_ok=True)
+
+    print(
+        f"  --> [CHỌN CHIẾN LƯỢC | {model_name:<10} | {station:<14}] "
+        f"Thắng theo {val_selection_mode}: '{winner_rec['strategy']}' "
+        f"(val={winner_rec['best_val_score']:.4f}, Test MSE={winner_rec['after_mse']:.4f}, "
+        f"gain={winner_rec['mse_improvement_pct']:+.2f}%)"
+    )
+    return winner_rec, strategy_records
+
+
 def run_fine_tuning_pipeline(
     data_dir: str | Path = "data/preprocess",
     models: Sequence[str] = DEFAULT_MODELS,
@@ -839,13 +1249,13 @@ def run_fine_tuning_pipeline(
     lookback: int = 96,
     horizon: int = 24,
     stride: int = 2,
-    batch_size: int = 256,
+    batch_size: int = 64,
     epochs: int = 15,
-    lr: float = 5e-5,
-    backbone_lr_ratio: float = 0.1,
-    weight_decay: float = 1e-2,
+    lr: float = 1.5e-4,
+    backbone_lr_ratio: float = 0.05,
+    weight_decay: float = 1e-3,
     patience: int = 5,
-    loss_fn: str = "peak_shape",
+    loss_fn: str = "mse",
     huber_delta: float = 2.5,
     peak_threshold_z: float = 0.84,
     peak_alpha: float = 0.15,
@@ -854,6 +1264,15 @@ def run_fine_tuning_pipeline(
     spike_threshold_ugm3: float = 150.0,
     val_selection_mode: str = "balanced_dev",
     freeze_backbone: bool = True,
+    strategy: Optional[str] = None,
+    benchmark_strategies: bool = False,
+    strategies: Sequence[str] = BENCHMARK_FOUR_STRATEGIES,
+    stage1_epochs: int = 4,
+    unfreeze_top_layers: int = 1,
+    l2sp_alpha: float = 1e-3,
+    lora_rank: int = 4,
+    lora_alpha: float = 8.0,
+    lora_dropout: float = 0.05,
     model_configs: Optional[Dict[str, Dict[str, Any]]] = None,
     ckpt_source: Literal["wp03", "wp02"] = "wp03",
     wp02_ckpt_dir: str | Path = "outputs/checkpoints/wp02_baseline",
@@ -864,7 +1283,7 @@ def run_fine_tuning_pipeline(
     limit_val_batches: Optional[int] = None,
     mlruns_dir: Optional[str | Path] = None,
 ) -> Dict[str, object]:
-    """Fine-tune theo station IDs đọc động và đối chiếu số lượng với cấu hình.
+    """Fine-tune theo station IDs đọc động (hỗ trợ cả đơn chiến lược lẫn benchmark 4 chiến lược Cách B).
 
     `num_stations=None` bỏ kiểm tra số lượng kỳ vọng, nhưng vẫn kiểm tra station
     IDs có mặt và nhất quán giữa các split.
@@ -922,7 +1341,13 @@ def run_fine_tuning_pipeline(
         for st in target_stations
     }
 
+    resolved_single_strategy = (
+        str(strategy).strip().lower()
+        if strategy is not None
+        else ("head_only" if freeze_backbone else "discriminative_lr")
+    )
     all_station_records: List[Dict[str, object]] = []
+    all_benchmark_records: List[Dict[str, object]] = []
     model_summary_records: List[Dict[str, object]] = []
 
     for model_name in models:
@@ -935,50 +1360,107 @@ def run_fine_tuning_pipeline(
             global_ckpt_dir=global_ckpt_dir,
             wp02_ckpt_dir=Path(wp02_ckpt_dir),
         )
-        print("\n" + "=" * 88)
+        mode_banner = (
+            f"BENCHMARK 4 CHIẾN LƯỢC ({', '.join(strategies)})"
+            if benchmark_strategies
+            else f"Strategy={resolved_single_strategy}"
+        )
+        print("\n" + "=" * 96)
         print(
             f"[FINE-TUNE TỪNG TRẠM] Source={ckpt_source.upper()} | Model={model_name.upper()} | "
-            f"Mode={mode} (D={in_features}) | H={horizon} | ValSel={val_selection_mode} | Số trạm={len(target_stations)}"
+            f"{mode_banner} | Mode={mode} (D={in_features}) | H={horizon} | "
+            f"Loss={loss_fn} | ValSel={val_selection_mode} | Số trạm={len(target_stations)}"
         )
-        print("=" * 88)
+        print("=" * 96)
 
         model_records: List[Dict[str, object]] = []
         for st in target_stations:
-            rec = finetune_single_station(
-                model_name=model_name,
-                station=st,
-                station_loaders=per_station_loaders[st],
-                pretrained_ckpt=pretrained_ckpt,
-                in_features=in_features,
-                feature_cols=feature_cols,
-                lookback=lookback,
-                horizon=horizon,
-                mode=mode,
-                epochs=epochs,
-                lr=lr,
-                backbone_lr_ratio=backbone_lr_ratio,
-                weight_decay=weight_decay,
-                patience=patience,
-                loss_fn=loss_fn,
-                huber_delta=huber_delta,
-                peak_threshold_z=peak_threshold_z,
-                peak_alpha=peak_alpha,
-                diff_weight=diff_weight,
-                peak_max_weight=peak_max_weight,
-                spike_threshold_ugm3=spike_threshold_ugm3,
-                val_selection_mode=val_selection_mode,
-                freeze_backbone=freeze_backbone,
-                model_configs=model_configs,
-                target_mean=target_mean,
-                target_scale=target_scale,
-                station_ckpt_dir=station_ckpt_dir,
-                log_dir=log_dir,
-                seed=seed,
-                device=device,
-                metrics_calc=metrics_calc,
-                limit_train_batches=limit_train_batches,
-                limit_val_batches=limit_val_batches,
-            )
+            if benchmark_strategies:
+                rec, strat_recs = benchmark_finetune_strategies_single_station(
+                    model_name=model_name,
+                    station=st,
+                    station_loaders=per_station_loaders[st],
+                    pretrained_ckpt=pretrained_ckpt,
+                    in_features=in_features,
+                    feature_cols=feature_cols,
+                    lookback=lookback,
+                    horizon=horizon,
+                    mode=mode,
+                    strategies=strategies,
+                    epochs=epochs,
+                    stage1_epochs=stage1_epochs,
+                    unfreeze_top_layers=unfreeze_top_layers,
+                    lr=lr,
+                    backbone_lr_ratio=backbone_lr_ratio,
+                    weight_decay=weight_decay,
+                    patience=patience,
+                    loss_fn=loss_fn,
+                    huber_delta=huber_delta,
+                    peak_threshold_z=peak_threshold_z,
+                    peak_alpha=peak_alpha,
+                    diff_weight=diff_weight,
+                    peak_max_weight=peak_max_weight,
+                    l2sp_alpha=l2sp_alpha,
+                    lora_rank=lora_rank,
+                    lora_alpha=lora_alpha,
+                    lora_dropout=lora_dropout,
+                    val_selection_mode=val_selection_mode,
+                    model_configs=model_configs,
+                    target_mean=target_mean,
+                    target_scale=target_scale,
+                    spike_threshold_ugm3=spike_threshold_ugm3,
+                    station_ckpt_dir=station_ckpt_dir,
+                    log_dir=log_dir,
+                    seed=seed,
+                    device=device,
+                    metrics_calc=metrics_calc,
+                    limit_train_batches=limit_train_batches,
+                    limit_val_batches=limit_val_batches,
+                )
+                all_benchmark_records.extend(strat_recs)
+            else:
+                rec = finetune_single_station(
+                    model_name=model_name,
+                    station=st,
+                    station_loaders=per_station_loaders[st],
+                    pretrained_ckpt=pretrained_ckpt,
+                    in_features=in_features,
+                    feature_cols=feature_cols,
+                    lookback=lookback,
+                    horizon=horizon,
+                    mode=mode,
+                    epochs=epochs,
+                    lr=lr,
+                    backbone_lr_ratio=backbone_lr_ratio,
+                    weight_decay=weight_decay,
+                    patience=patience,
+                    loss_fn=loss_fn,
+                    huber_delta=huber_delta,
+                    peak_threshold_z=peak_threshold_z,
+                    peak_alpha=peak_alpha,
+                    diff_weight=diff_weight,
+                    peak_max_weight=peak_max_weight,
+                    spike_threshold_ugm3=spike_threshold_ugm3,
+                    val_selection_mode=val_selection_mode,
+                    freeze_backbone=freeze_backbone,
+                    strategy=resolved_single_strategy,
+                    stage1_epochs=stage1_epochs,
+                    unfreeze_top_layers=unfreeze_top_layers,
+                    l2sp_alpha=l2sp_alpha,
+                    lora_rank=lora_rank,
+                    lora_alpha=lora_alpha,
+                    lora_dropout=lora_dropout,
+                    model_configs=model_configs,
+                    target_mean=target_mean,
+                    target_scale=target_scale,
+                    station_ckpt_dir=station_ckpt_dir,
+                    log_dir=log_dir,
+                    seed=seed,
+                    device=device,
+                    metrics_calc=metrics_calc,
+                    limit_train_batches=limit_train_batches,
+                    limit_val_batches=limit_val_batches,
+                )
             model_records.append(rec)
             all_station_records.append(rec)
 
@@ -999,12 +1481,16 @@ def run_fine_tuning_pipeline(
                         "seed": seed,
                         "lr": lr,
                         "epochs": epochs,
-                        "freeze_backbone": freeze_backbone,
+                        "loss_fn": loss_fn,
+                        "strategy": str(rec.get("strategy", resolved_single_strategy)),
+                        "benchmark_strategies": benchmark_strategies,
+                        "freeze_backbone": bool(rec.get("freeze_backbone", freeze_backbone)),
                     },
                     metrics={
-                        "before_test_mse": float(rec.get("before_test_mse", float("nan"))),
-                        "after_test_mse": float(rec.get("after_test_mse", float("nan"))),
-                        "after_test_mae": float(rec.get("after_test_mae", float("nan"))),
+                        "before_test_mse": float(rec.get("before_mse", float("nan"))),
+                        "after_test_mse": float(rec.get("after_mse", float("nan"))),
+                        "after_test_mae": float(rec.get("after_mae", float("nan"))),
+                        "best_val_score": float(rec.get("best_val_score", float("nan"))),
                         "improved": float(1.0 if rec.get("improved") else 0.0),
                     },
                     tags={
@@ -1013,6 +1499,7 @@ def run_fine_tuning_pipeline(
                         "station": st,
                         "horizon": str(horizon),
                         "seed": str(seed),
+                        "strategy": str(rec.get("strategy", resolved_single_strategy)),
                     },
                 )
             except Exception:
@@ -1020,6 +1507,11 @@ def run_fine_tuning_pipeline(
 
         df_m = pd.DataFrame(model_records)
         win_count = int(df_m["improved"].to_numpy().sum())
+        dominant_strategy = (
+            str(df_m["strategy"].value_counts().index[0])
+            if "strategy" in df_m.columns and not df_m.empty
+            else resolved_single_strategy
+        )
         model_summary_records.append(
             {
                 "ckpt_source": ckpt_source,
@@ -1027,6 +1519,8 @@ def run_fine_tuning_pipeline(
                 "mode": mode,
                 "num_stations": len(target_stations),
                 "horizon": horizon,
+                "strategy_mode": "benchmark_best_val" if benchmark_strategies else resolved_single_strategy,
+                "dominant_strategy": dominant_strategy,
                 "freeze_backbone": freeze_backbone,
                 "mean_before_train_mse": round(
                     float(df_m["before_train_mse"].to_numpy().mean()), 6
@@ -1114,6 +1608,67 @@ def run_fine_tuning_pipeline(
     summary_df = pd.DataFrame(model_summary_records)
     summary_df.to_csv(summary_csv, index=False, encoding="utf-8-sig")
 
+    benchmark_detail_csv: Optional[Path] = None
+    benchmark_summary_csv: Optional[Path] = None
+    benchmark_summary_rows: List[Dict[str, object]] = []
+    if benchmark_strategies and all_benchmark_records:
+        benchmark_detail_csv = (
+            report_dir
+            / f"finetune_strategy_benchmark_by_station{suffix}_{mode}_H{horizon}.csv"
+        )
+        benchmark_summary_csv = (
+            report_dir
+            / f"finetune_strategy_benchmark_summary{suffix}_{mode}_H{horizon}.csv"
+        )
+        bench_df = pd.DataFrame(all_benchmark_records)
+        bench_df.to_csv(benchmark_detail_csv, index=False, encoding="utf-8-sig")
+
+        for (m_name, strat_name), grp in bench_df.groupby(
+            ["model", "strategy"], sort=False
+        ):
+            n_st = len(grp)
+            wins_val = int(grp["selected_as_winner"].to_numpy().sum())
+            improved_cnt = int(grp["improved"].to_numpy().sum())
+            benchmark_summary_rows.append(
+                {
+                    "model": m_name,
+                    "strategy": strat_name,
+                    "mode": mode,
+                    "horizon": horizon,
+                    "num_stations": n_st,
+                    "wins_by_val_score": f"{wins_val}/{n_st}",
+                    "mean_best_val_score": round(
+                        float(grp["best_val_score"].to_numpy().mean()), 6
+                    ),
+                    "mean_before_mse": round(
+                        float(grp["before_mse"].to_numpy().mean()), 6
+                    ),
+                    "mean_after_mse": round(
+                        float(grp["after_mse"].to_numpy().mean()), 6
+                    ),
+                    "avg_mse_gain_pct": round(
+                        float(grp["mse_improvement_pct"].to_numpy().mean()), 3
+                    ),
+                    "mean_after_mae": round(
+                        float(grp["after_mae"].to_numpy().mean()), 6
+                    ),
+                    "stations_improved": f"{improved_cnt}/{n_st}",
+                    "mean_time_sec": round(
+                        float(grp["finetune_time_sec"].to_numpy().mean()), 3
+                    ),
+                }
+            )
+        bench_sum_df = pd.DataFrame(benchmark_summary_rows)
+        bench_sum_df.to_csv(benchmark_summary_csv, index=False, encoding="utf-8-sig")
+        print("\n" + "=" * 96)
+        print(
+            f"BẢNG ĐỐI CHỨNG 4 CHIẾN LƯỢC FINE-TUNING (CÁCH B — MODE={mode}, H={horizon})"
+        )
+        print("=" * 96)
+        print(bench_sum_df.to_string(index=False))
+        print(f"[SAVED] Benchmark chi tiết: {benchmark_detail_csv}")
+        print(f"[SAVED] Benchmark tổng hợp: {benchmark_summary_csv}")
+
     with open(summary_json, "w", encoding="utf-8") as f:
         json.dump(
             {
@@ -1126,16 +1681,25 @@ def run_fine_tuning_pipeline(
                     "stride": stride,
                     "batch_size": batch_size,
                     "epochs": epochs,
+                    "stage1_epochs": stage1_epochs,
+                    "unfreeze_top_layers": unfreeze_top_layers,
                     "lr": lr,
                     "backbone_lr_ratio": backbone_lr_ratio,
                     "weight_decay": weight_decay,
+                    "l2sp_alpha": l2sp_alpha,
+                    "lora_rank": lora_rank,
+                    "lora_alpha": lora_alpha,
                     "loss_fn": loss_fn,
                     "val_selection_mode": val_selection_mode,
+                    "strategy": resolved_single_strategy,
+                    "benchmark_strategies": benchmark_strategies,
+                    "strategies": list(strategies),
                     "freeze_backbone": freeze_backbone,
                     "seed": seed,
                 },
                 "model_summary": model_summary_records,
                 "station_details": all_station_records,
+                "benchmark_summary": benchmark_summary_rows,
             },
             f,
             ensure_ascii=False,
@@ -1155,17 +1719,22 @@ def run_fine_tuning_pipeline(
         f"[SAVED] Tổng hợp theo mô hình ({len(model_summary_records)} dòng): {summary_csv}"
     )
 
-    return {
+    result: Dict[str, object] = {
         "model_summary": model_summary_records,
         "station_details": all_station_records,
         "detail_csv": str(detail_csv),
         "summary_csv": str(summary_csv),
     }
+    if benchmark_detail_csv is not None and benchmark_summary_csv is not None:
+        result["benchmark_detail_csv"] = str(benchmark_detail_csv)
+        result["benchmark_summary_csv"] = str(benchmark_summary_csv)
+        result["benchmark_summary"] = benchmark_summary_rows
+    return result
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="T0304: Fine-tuning mô hình theo từng trạm từ WP03 hoặc WP02 Baseline."
+        description="T0304: Fine-tuning mô hình theo từng trạm (hỗ trợ benchmark 4 chiến lược Cách B)."
     )
     parser.add_argument("--data-dir", type=str, default="data/preprocess")
     parser.add_argument("--num-stations", type=int, default=None)
@@ -1190,18 +1759,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lookback", type=int, default=96)
     parser.add_argument("--horizon", type=int, default=24, choices=[24, 48, 96, 192])
     parser.add_argument(
-        "--stride", "--train-stride", dest="stride", type=int, default=4
+        "--stride", "--train-stride", dest="stride", type=int, default=2
     )
     parser.add_argument("--train-dev-stride", type=int, default=None)
     parser.add_argument("--dev-stride", type=int, default=None)
     parser.add_argument("--test-stride", type=int, default=None)
-    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--epochs", type=int, default=15)
-    parser.add_argument("--lr", type=float, default=5e-5)
-    parser.add_argument("--backbone-lr-ratio", type=float, default=0.1)
-    parser.add_argument("--weight-decay", type=float, default=2e-2)
+    parser.add_argument("--stage1-epochs", type=int, default=4)
+    parser.add_argument("--unfreeze-top-layers", type=int, default=1)
+    parser.add_argument("--lr", type=float, default=1.5e-4)
+    parser.add_argument("--backbone-lr-ratio", type=float, default=0.05)
+    parser.add_argument("--weight-decay", type=float, default=1e-3)
+    parser.add_argument("--l2sp-alpha", type=float, default=1e-3)
+    parser.add_argument("--lora-rank", type=int, default=4)
+    parser.add_argument("--lora-alpha", type=float, default=8.0)
+    parser.add_argument("--lora-dropout", type=float, default=0.05)
     parser.add_argument("--patience", type=int, default=5)
-    parser.add_argument("--loss-fn", type=str, default="peak_shape")
+    parser.add_argument("--loss-fn", type=str, default="mse")
     parser.add_argument("--loss-type", type=str, default=None)
     parser.add_argument("--huber-delta", type=float, default=2.5)
     parser.add_argument("--spike-threshold-ugm3", type=float, default=150.0)
@@ -1217,9 +1792,28 @@ def parse_args() -> argparse.Namespace:
         choices=["balanced_dev", "dev", "train_dev"],
     )
     parser.add_argument(
+        "--strategy",
+        type=str,
+        default=None,
+        choices=list(VALID_FINETUNE_STRATEGIES),
+        help="Chọn 1 chiến lược fine-tuning cụ thể.",
+    )
+    parser.add_argument(
+        "--benchmark-strategies",
+        action="store_true",
+        help="Chế độ Cách B: chạy đối chứng cả 4 chiến lược và chọn bản tốt nhất theo balanced_dev.",
+    )
+    parser.add_argument(
+        "--strategies",
+        nargs="+",
+        default=list(BENCHMARK_FOUR_STRATEGIES),
+        choices=list(VALID_FINETUNE_STRATEGIES),
+        help="Danh sách chiến lược chạy khi bật --benchmark-strategies.",
+    )
+    parser.add_argument(
         "--unfreeze-backbone",
         action="store_true",
-        help="Mở khóa toàn bộ backbone với Discriminative LR (mặc định mở khóa head + adapter + RevIN).",
+        help="Mở khóa toàn bộ backbone với Discriminative LR (tương đương --strategy discriminative_lr).",
     )
     parser.add_argument(
         "--ckpt-source",
@@ -1266,6 +1860,9 @@ def parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = parse_args()
     model_configs = load_model_configs(args.config)
+    chosen_strategy = args.strategy
+    if args.unfreeze_backbone and chosen_strategy in {None, "head_only"}:
+        chosen_strategy = "discriminative_lr"
     run_fine_tuning_pipeline(
         data_dir=args.data_dir,
         models=args.models,
@@ -1277,9 +1874,15 @@ if __name__ == "__main__":
         stride=args.stride,
         batch_size=args.batch_size,
         epochs=args.epochs,
+        stage1_epochs=args.stage1_epochs,
+        unfreeze_top_layers=args.unfreeze_top_layers,
         lr=args.lr,
         backbone_lr_ratio=args.backbone_lr_ratio,
         weight_decay=args.weight_decay,
+        l2sp_alpha=args.l2sp_alpha,
+        lora_rank=args.lora_rank,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=args.lora_dropout,
         patience=args.patience,
         loss_fn=args.loss_fn,
         huber_delta=args.huber_delta,
@@ -1290,6 +1893,9 @@ if __name__ == "__main__":
         spike_threshold_ugm3=args.spike_threshold_ugm3,
         val_selection_mode=args.val_selection_mode,
         freeze_backbone=(not args.unfreeze_backbone),
+        strategy=chosen_strategy,
+        benchmark_strategies=bool(args.benchmark_strategies),
+        strategies=args.strategies,
         model_configs=model_configs,
         ckpt_source=args.ckpt_source,  # type: ignore[arg-type]
         wp02_ckpt_dir=args.wp02_ckpt_dir,
