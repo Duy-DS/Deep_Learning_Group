@@ -4,14 +4,14 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Trọng số mô hình & Artifacts nặng (Tuyệt đối không đẩy lên Git)
-*.pth
-*.pt
-*.onnx
-*.ckpt
-*.h5
-checkpoints/
-weights/
+# # Trọng số mô hình & Artifacts nặng (Tuyệt đối không đẩy lên Git)
+# *.pth
+# *.pt
+# *.onnx
+# *.ckpt
+# *.h5
+# checkpoints/
+# weights/
 
 # Môi trường ảo & Biến môi trường
 venv/
