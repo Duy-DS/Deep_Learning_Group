@@ -1,0 +1,7 @@
+﻿domain_group,num_features,group_abs_ig_ugm3,group_signed_ig_ugm3,group_abs_ig_z,group_share_pct
+Wind_Dispersion,17,103.5706,4.4768,1.283468,31.7106
+CoPollutants_Precursors,5,83.7553,-3.9083,1.037911,25.6434
+Autoregressive_PM25,1,50.589,24.6988,0.62691,15.489
+Thermodynamic_Moisture,3,46.4876,17.3143,0.576084,14.2332
+Diurnal_Seasonal_Cycle,4,39.4447,-5.3464,0.488806,12.0769
+Precipitation_Washout,1,2.7663,0.9165,0.034281,0.847

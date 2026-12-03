@@ -1,0 +1,242 @@
+{
+  "high_pollution_case": {
+    "case_name": "high_pollution_forecast",
+    "sample_index": 122,
+    "base_value_ugm3": 93.35,
+    "predicted_mean_ugm3": 382.71,
+    "predicted_peak_ugm3": 401.24,
+    "actual_peak_ugm3": 404.0,
+    "top_contributors": [
+      {
+        "feature": "pm2.5",
+        "logical_variable": "pm2.5",
+        "mean_window_zscore": -0.1798,
+        "shap_ugm3": 185.279,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "pm10",
+        "logical_variable": "pm10",
+        "mean_window_zscore": -0.2504,
+        "shap_ugm3": 104.738,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "pres",
+        "logical_variable": "pres",
+        "mean_window_zscore": 1.9092,
+        "shap_ugm3": 46.598,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "month_cos",
+        "logical_variable": "month_cycle",
+        "mean_window_zscore": 1.474,
+        "shap_ugm3": -35.684,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "temp",
+        "logical_variable": "temp",
+        "mean_window_zscore": -1.3365,
+        "shap_ugm3": 22.089,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "wd_WSW",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.314,
+        "shap_ugm3": -18.325,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "o3",
+        "logical_variable": "o3",
+        "mean_window_zscore": -0.515,
+        "shap_ugm3": -16.29,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "dewp",
+        "logical_variable": "dewp",
+        "mean_window_zscore": -1.3481,
+        "shap_ugm3": -14.962,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "co",
+        "logical_variable": "co",
+        "mean_window_zscore": -0.0689,
+        "shap_ugm3": -13.449,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "so2",
+        "logical_variable": "so2",
+        "mean_window_zscore": -0.2217,
+        "shap_ugm3": -13.446,
+        "direction": "Giảm PM2.5 (-)"
+      }
+    ]
+  },
+  "low_pollution_case": {
+    "case_name": "low_pollution_forecast",
+    "sample_index": 65,
+    "base_value_ugm3": 93.35,
+    "predicted_mean_ugm3": -1.92,
+    "predicted_peak_ugm3": 7.47,
+    "actual_peak_ugm3": 17.0,
+    "top_contributors": [
+      {
+        "feature": "pm2.5",
+        "logical_variable": "pm2.5",
+        "mean_window_zscore": 0.5759,
+        "shap_ugm3": -26.836,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wspm",
+        "logical_variable": "wspm",
+        "mean_window_zscore": -0.1008,
+        "shap_ugm3": -18.644,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "pm10",
+        "logical_variable": "pm10",
+        "mean_window_zscore": 0.7034,
+        "shap_ugm3": -13.314,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "month_sin",
+        "logical_variable": "month_cycle",
+        "mean_window_zscore": -0.647,
+        "shap_ugm3": -8.959,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "no2",
+        "logical_variable": "no2",
+        "mean_window_zscore": 0.4799,
+        "shap_ugm3": -7.492,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "rain",
+        "logical_variable": "rain",
+        "mean_window_zscore": -0.059,
+        "shap_ugm3": -4.489,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_SW",
+        "logical_variable": "wd",
+        "mean_window_zscore": -0.1486,
+        "shap_ugm3": -3.853,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_SE",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.4767,
+        "shap_ugm3": -3.699,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_ESE",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.411,
+        "shap_ugm3": -3.566,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_SSW",
+        "logical_variable": "wd",
+        "mean_window_zscore": -0.2381,
+        "shap_ugm3": -3.246,
+        "direction": "Giảm PM2.5 (-)"
+      }
+    ]
+  },
+  "median_case": {
+    "case_name": "median_forecast",
+    "sample_index": 88,
+    "base_value_ugm3": 93.35,
+    "predicted_mean_ugm3": 92.76,
+    "predicted_peak_ugm3": 96.01,
+    "actual_peak_ugm3": 156.0,
+    "top_contributors": [
+      {
+        "feature": "wspm",
+        "logical_variable": "wspm",
+        "mean_window_zscore": 0.5697,
+        "shap_ugm3": -8.601,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_SSW",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.4553,
+        "shap_ugm3": 7.04,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "month_sin",
+        "logical_variable": "month_cycle",
+        "mean_window_zscore": 1.2914,
+        "shap_ugm3": 6.103,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "pm2.5",
+        "logical_variable": "pm2.5",
+        "mean_window_zscore": -0.1372,
+        "shap_ugm3": -5.154,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "temp",
+        "logical_variable": "temp",
+        "mean_window_zscore": -1.1062,
+        "shap_ugm3": 4.932,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "wd_SSE",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.0476,
+        "shap_ugm3": -4.665,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "wd_S",
+        "logical_variable": "wd",
+        "mean_window_zscore": 0.7271,
+        "shap_ugm3": 4.547,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "o3",
+        "logical_variable": "o3",
+        "mean_window_zscore": -0.4512,
+        "shap_ugm3": -4.433,
+        "direction": "Giảm PM2.5 (-)"
+      },
+      {
+        "feature": "pres",
+        "logical_variable": "pres",
+        "mean_window_zscore": 0.5394,
+        "shap_ugm3": 3.359,
+        "direction": "Tăng PM2.5 (+)"
+      },
+      {
+        "feature": "wd_SW",
+        "logical_variable": "wd",
+        "mean_window_zscore": -0.1486,
+        "shap_ugm3": -2.931,
+        "direction": "Giảm PM2.5 (-)"
+      }
+    ]
+  }
+}

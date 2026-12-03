@@ -1,0 +1,240 @@
+{
+  "audit": {
+    "model_name": "dlinear",
+    "station": "ALL_12_STATIONS",
+    "mode": "multivariate",
+    "method": "gradient",
+    "lookback": 96,
+    "horizon": 24,
+    "target_mode": "mean",
+    "n_samples": 192,
+    "n_background": 64,
+    "base_value_z": 0.167028,
+    "base_value_ugm3": 95.67,
+    "additivity_mae_z": 0.0845
+  },
+  "top_logical_variables": [
+    {
+      "rank": 1,
+      "variable": "pm2.5",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 45.2655,
+      "mean_signed_shap_ugm3": 14.7231,
+      "mean_abs_shap_z": 0.560939,
+      "mean_signed_shap_z": 0.182452,
+      "importance_share_pct": 44.8817
+    },
+    {
+      "rank": 2,
+      "variable": "pm10",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 10.105,
+      "mean_signed_shap_ugm3": 2.9493,
+      "mean_abs_shap_z": 0.125224,
+      "mean_signed_shap_z": 0.036549,
+      "importance_share_pct": 10.0194
+    },
+    {
+      "rank": 3,
+      "variable": "temp",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 8.3295,
+      "mean_signed_shap_ugm3": 6.5681,
+      "mean_abs_shap_z": 0.103221,
+      "mean_signed_shap_z": 0.081393,
+      "importance_share_pct": 8.2589
+    },
+    {
+      "rank": 4,
+      "variable": "pres",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 6.9482,
+      "mean_signed_shap_ugm3": 5.5318,
+      "mean_abs_shap_z": 0.086104,
+      "mean_signed_shap_z": 0.068551,
+      "importance_share_pct": 6.8893
+    },
+    {
+      "rank": 5,
+      "variable": "wspm",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 6.285,
+      "mean_signed_shap_ugm3": 1.606,
+      "mean_abs_shap_z": 0.077885,
+      "mean_signed_shap_z": 0.019902,
+      "importance_share_pct": 6.2317
+    },
+    {
+      "rank": 6,
+      "variable": "dewp",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 6.2845,
+      "mean_signed_shap_ugm3": -4.0131,
+      "mean_abs_shap_z": 0.077879,
+      "mean_signed_shap_z": -0.049732,
+      "importance_share_pct": 6.2312
+    },
+    {
+      "rank": 7,
+      "variable": "wd",
+      "num_encoded_dims": 16,
+      "mean_abs_shap_ugm3": 4.2121,
+      "mean_signed_shap_ugm3": -0.7881,
+      "mean_abs_shap_z": 0.052197,
+      "mean_signed_shap_z": -0.009766,
+      "importance_share_pct": 4.1764
+    },
+    {
+      "rank": 8,
+      "variable": "no2",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 4.0571,
+      "mean_signed_shap_ugm3": 0.4772,
+      "mean_abs_shap_z": 0.050277,
+      "mean_signed_shap_z": 0.005913,
+      "importance_share_pct": 4.0227
+    },
+    {
+      "rank": 9,
+      "variable": "o3",
+      "num_encoded_dims": 1,
+      "mean_abs_shap_ugm3": 3.7941,
+      "mean_signed_shap_ugm3": -2.603,
+      "mean_abs_shap_z": 0.047018,
+      "mean_signed_shap_z": -0.032257,
+      "importance_share_pct": 3.762
+    },
+    {
+      "rank": 10,
+      "variable": "month_cycle",
+      "num_encoded_dims": 2,
+      "mean_abs_shap_ugm3": 3.016,
+      "mean_signed_shap_ugm3": 0.9436,
+      "mean_abs_shap_z": 0.037375,
+      "mean_signed_shap_z": 0.011693,
+      "importance_share_pct": 2.9904
+    }
+  ],
+  "top_encoded_features": [
+    {
+      "rank": 1,
+      "feature": "pm2.5",
+      "logical_variable": "pm2.5",
+      "mean_abs_shap_ugm3": 45.2655,
+      "mean_signed_shap_ugm3": 14.7231,
+      "mean_abs_shap_z": 0.560939,
+      "std_abs_shap_z": 0.504435,
+      "mean_signed_shap_z": 0.182452,
+      "importance_share_pct": 41.9453,
+      "value_shap_spearman_r": 0.4189
+    },
+    {
+      "rank": 2,
+      "feature": "pm10",
+      "logical_variable": "pm10",
+      "mean_abs_shap_ugm3": 10.105,
+      "mean_signed_shap_ugm3": 2.9493,
+      "mean_abs_shap_z": 0.125224,
+      "std_abs_shap_z": 0.116013,
+      "mean_signed_shap_z": 0.036549,
+      "importance_share_pct": 9.3638,
+      "value_shap_spearman_r": 0.4072
+    },
+    {
+      "rank": 3,
+      "feature": "temp",
+      "logical_variable": "temp",
+      "mean_abs_shap_ugm3": 8.3295,
+      "mean_signed_shap_ugm3": 6.5681,
+      "mean_abs_shap_z": 0.103221,
+      "std_abs_shap_z": 0.04302,
+      "mean_signed_shap_z": 0.081393,
+      "importance_share_pct": 7.7186,
+      "value_shap_spearman_r": -0.7914
+    },
+    {
+      "rank": 4,
+      "feature": "pres",
+      "logical_variable": "pres",
+      "mean_abs_shap_ugm3": 6.9482,
+      "mean_signed_shap_ugm3": 5.5318,
+      "mean_abs_shap_z": 0.086104,
+      "std_abs_shap_z": 0.053831,
+      "mean_signed_shap_z": 0.068551,
+      "importance_share_pct": 6.4386,
+      "value_shap_spearman_r": 0.6321
+    },
+    {
+      "rank": 5,
+      "feature": "wspm",
+      "logical_variable": "wspm",
+      "mean_abs_shap_ugm3": 6.285,
+      "mean_signed_shap_ugm3": 1.606,
+      "mean_abs_shap_z": 0.077885,
+      "std_abs_shap_z": 0.06242,
+      "mean_signed_shap_z": 0.019902,
+      "importance_share_pct": 5.824,
+      "value_shap_spearman_r": -0.2902
+    },
+    {
+      "rank": 6,
+      "feature": "dewp",
+      "logical_variable": "dewp",
+      "mean_abs_shap_ugm3": 6.2845,
+      "mean_signed_shap_ugm3": -4.0131,
+      "mean_abs_shap_z": 0.077879,
+      "std_abs_shap_z": 0.043841,
+      "mean_signed_shap_z": -0.049732,
+      "importance_share_pct": 5.8235,
+      "value_shap_spearman_r": 0.8161
+    },
+    {
+      "rank": 7,
+      "feature": "no2",
+      "logical_variable": "no2",
+      "mean_abs_shap_ugm3": 4.0571,
+      "mean_signed_shap_ugm3": 0.4772,
+      "mean_abs_shap_z": 0.050277,
+      "std_abs_shap_z": 0.034933,
+      "mean_signed_shap_z": 0.005913,
+      "importance_share_pct": 3.7596,
+      "value_shap_spearman_r": 0.4991
+    },
+    {
+      "rank": 8,
+      "feature": "o3",
+      "logical_variable": "o3",
+      "mean_abs_shap_ugm3": 3.7941,
+      "mean_signed_shap_ugm3": -2.603,
+      "mean_abs_shap_z": 0.047018,
+      "std_abs_shap_z": 0.024189,
+      "mean_signed_shap_z": -0.032257,
+      "importance_share_pct": 3.5158,
+      "value_shap_spearman_r": 0.5885
+    },
+    {
+      "rank": 9,
+      "feature": "month_sin",
+      "logical_variable": "month_cycle",
+      "mean_abs_shap_ugm3": 2.6221,
+      "mean_signed_shap_ugm3": -0.8782,
+      "mean_abs_shap_z": 0.032493,
+      "std_abs_shap_z": 0.019997,
+      "mean_signed_shap_z": -0.010883,
+      "importance_share_pct": 2.4298,
+      "value_shap_spearman_r": 0.9676
+    },
+    {
+      "rank": 10,
+      "feature": "month_cos",
+      "logical_variable": "month_cycle",
+      "mean_abs_shap_ugm3": 1.8485,
+      "mean_signed_shap_ugm3": 1.8218,
+      "mean_abs_shap_z": 0.022907,
+      "std_abs_shap_z": 0.009634,
+      "mean_signed_shap_z": 0.022576,
+      "importance_share_pct": 1.7129,
+      "value_shap_spearman_r": 0.8577
+    }
+  ]
+}

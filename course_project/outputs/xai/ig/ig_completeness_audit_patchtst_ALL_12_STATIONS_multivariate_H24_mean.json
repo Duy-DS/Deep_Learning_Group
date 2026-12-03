@@ -1,0 +1,425 @@
+{
+  "model_name": "patchtst",
+  "station": "ALL_12_STATIONS",
+  "mode": "multivariate",
+  "lookback": 96,
+  "horizon": 24,
+  "n_samples": 256,
+  "n_steps": 40,
+  "baseline_mode": "zero",
+  "target_mode": "mean",
+  "completeness_audit": {
+    "n_samples": 256,
+    "n_steps": 40,
+    "mean_abs_delta_pred_z": 0.791639,
+    "completeness_mae_z": 0.000408,
+    "completeness_max_abs_error_z": 0.001827,
+    "completeness_mean_rel_error_pct": 0.2451,
+    "smog_episode_samples": 142,
+    "clean_background_samples": 62,
+    "threshold_unit": "ug/m3"
+  },
+  "top_logical_variables": [
+    {
+      "rank": 1,
+      "variable": "pm2.5",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 54.675,
+      "mean_signed_ig_ugm3": 35.1008,
+      "mean_abs_ig_z": 0.677544,
+      "mean_signed_ig_z": 0.434977,
+      "importance_share_pct": 24.847
+    },
+    {
+      "rank": 2,
+      "variable": "pres",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 24.4406,
+      "mean_signed_ig_ugm3": 22.8833,
+      "mean_abs_ig_z": 0.302873,
+      "mean_signed_ig_z": 0.283574,
+      "importance_share_pct": 11.107
+    },
+    {
+      "rank": 3,
+      "variable": "wspm",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 20.162,
+      "mean_signed_ig_ugm3": 4.396,
+      "mean_abs_ig_z": 0.249852,
+      "mean_signed_ig_z": 0.054476,
+      "importance_share_pct": 9.1626
+    },
+    {
+      "rank": 4,
+      "variable": "o3",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 18.0075,
+      "mean_signed_ig_ugm3": -13.5425,
+      "mean_abs_ig_z": 0.223152,
+      "mean_signed_ig_z": -0.167822,
+      "importance_share_pct": 8.1835
+    },
+    {
+      "rank": 5,
+      "variable": "wd",
+      "num_encoded_dims": 16,
+      "mean_abs_ig_ugm3": 16.9389,
+      "mean_signed_ig_ugm3": -7.3578,
+      "mean_abs_ig_z": 0.20991,
+      "mean_signed_ig_z": -0.09118,
+      "importance_share_pct": 7.6979
+    },
+    {
+      "rank": 6,
+      "variable": "temp",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 16.3636,
+      "mean_signed_ig_ugm3": 14.8499,
+      "mean_abs_ig_z": 0.202781,
+      "mean_signed_ig_z": 0.184023,
+      "importance_share_pct": 7.4364
+    },
+    {
+      "rank": 7,
+      "variable": "month_cycle",
+      "num_encoded_dims": 2,
+      "mean_abs_ig_ugm3": 12.3869,
+      "mean_signed_ig_ugm3": -6.1233,
+      "mean_abs_ig_z": 0.153501,
+      "mean_signed_ig_z": -0.075881,
+      "importance_share_pct": 5.6292
+    },
+    {
+      "rank": 8,
+      "variable": "dewp",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 11.2055,
+      "mean_signed_ig_ugm3": -4.2319,
+      "mean_abs_ig_z": 0.13886,
+      "mean_signed_ig_z": -0.052443,
+      "importance_share_pct": 5.0923
+    },
+    {
+      "rank": 9,
+      "variable": "co",
+      "num_encoded_dims": 1,
+      "mean_abs_ig_ugm3": 10.584,
+      "mean_signed_ig_ugm3": -4.4471,
+      "mean_abs_ig_z": 0.131159,
+      "mean_signed_ig_z": -0.055109,
+      "importance_share_pct": 4.8099
+    },
+    {
+      "rank": 10,
+      "variable": "hour_cycle",
+      "num_encoded_dims": 2,
+      "mean_abs_ig_ugm3": 10.1839,
+      "mean_signed_ig_ugm3": -1.9859,
+      "mean_abs_ig_z": 0.126201,
+      "mean_signed_ig_z": -0.024609,
+      "importance_share_pct": 4.6281
+    }
+  ],
+  "domain_groups": [
+    {
+      "domain_group": "Thermodynamic_Moisture",
+      "num_features": 3,
+      "group_abs_ig_ugm3": 296.9486,
+      "group_signed_ig_ugm3": 33.5012,
+      "group_abs_ig_z": 3.679852,
+      "group_share_pct": 30.1874
+    },
+    {
+      "domain_group": "Wind_Dispersion",
+      "num_features": 17,
+      "group_abs_ig_ugm3": 219.0053,
+      "group_signed_ig_ugm3": -2.9617,
+      "group_abs_ig_z": 2.71396,
+      "group_share_pct": 22.2638
+    },
+    {
+      "domain_group": "Diurnal_Seasonal_Cycle",
+      "num_features": 4,
+      "group_abs_ig_ugm3": 165.067,
+      "group_signed_ig_ugm3": -8.1092,
+      "group_abs_ig_z": 2.045544,
+      "group_share_pct": 16.7805
+    },
+    {
+      "domain_group": "CoPollutants_Precursors",
+      "num_features": 5,
+      "group_abs_ig_ugm3": 163.1934,
+      "group_signed_ig_ugm3": -12.8187,
+      "group_abs_ig_z": 2.022327,
+      "group_share_pct": 16.5899
+    },
+    {
+      "domain_group": "Autoregressive_PM25",
+      "num_features": 1,
+      "group_abs_ig_ugm3": 133.0914,
+      "group_signed_ig_ugm3": 35.1008,
+      "group_abs_ig_z": 1.649297,
+      "group_share_pct": 13.5299
+    },
+    {
+      "domain_group": "Precipitation_Washout",
+      "num_features": 1,
+      "group_abs_ig_ugm3": 6.3802,
+      "group_signed_ig_ugm3": 2.9642,
+      "group_abs_ig_z": 0.079065,
+      "group_share_pct": 0.6486
+    }
+  ],
+  "local_peak_cases": [
+    {
+      "sample_index": 188,
+      "predicted_peak_step": 15,
+      "predicted_peak_ugm3": 70.75,
+      "actual_peak_ugm3": 762.0,
+      "top_variable_drivers": [
+        {
+          "variable": "pres",
+          "ig_peak_contrib_ugm3": 34.032,
+          "abs_contrib_ugm3": 34.032,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "pm2.5",
+          "ig_peak_contrib_ugm3": -31.991,
+          "abs_contrib_ugm3": 31.991,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "wspm",
+          "ig_peak_contrib_ugm3": -30.236,
+          "abs_contrib_ugm3": 30.236,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "temp",
+          "ig_peak_contrib_ugm3": 20.744,
+          "abs_contrib_ugm3": 20.744,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "co",
+          "ig_peak_contrib_ugm3": 13.209,
+          "abs_contrib_ugm3": 13.209,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "hour_cycle",
+          "ig_peak_contrib_ugm3": 10.051,
+          "abs_contrib_ugm3": 10.051,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "wd",
+          "ig_peak_contrib_ugm3": -6.991,
+          "abs_contrib_ugm3": 6.991,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "o3",
+          "ig_peak_contrib_ugm3": 6.274,
+          "abs_contrib_ugm3": 6.274,
+          "direction": "Đẩy tăng đỉnh (+)"
+        }
+      ],
+      "temporal_lag_hotspots": [
+        {
+          "lag_hours": 1,
+          "ig_contrib_ugm3": -78.447,
+          "share_pct": 16.97
+        },
+        {
+          "lag_hours": 12,
+          "ig_contrib_ugm3": 43.163,
+          "share_pct": 12.61
+        },
+        {
+          "lag_hours": 7,
+          "ig_contrib_ugm3": 0.711,
+          "share_pct": 5.87
+        },
+        {
+          "lag_hours": 18,
+          "ig_contrib_ugm3": 5.629,
+          "share_pct": 3.43
+        },
+        {
+          "lag_hours": 55,
+          "ig_contrib_ugm3": -0.648,
+          "share_pct": 2.6
+        }
+      ]
+    },
+    {
+      "sample_index": 83,
+      "predicted_peak_step": 24,
+      "predicted_peak_ugm3": 78.3,
+      "actual_peak_ugm3": 681.0,
+      "top_variable_drivers": [
+        {
+          "variable": "pres",
+          "ig_peak_contrib_ugm3": 75.538,
+          "abs_contrib_ugm3": 75.538,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "wspm",
+          "ig_peak_contrib_ugm3": -73.858,
+          "abs_contrib_ugm3": 73.858,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "wd",
+          "ig_peak_contrib_ugm3": 31.235,
+          "abs_contrib_ugm3": 31.235,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "so2",
+          "ig_peak_contrib_ugm3": -19.077,
+          "abs_contrib_ugm3": 19.077,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "temp",
+          "ig_peak_contrib_ugm3": 17.406,
+          "abs_contrib_ugm3": 17.406,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "co",
+          "ig_peak_contrib_ugm3": 14.909,
+          "abs_contrib_ugm3": 14.909,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "pm10",
+          "ig_peak_contrib_ugm3": -12.43,
+          "abs_contrib_ugm3": 12.43,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "no2",
+          "ig_peak_contrib_ugm3": -8.787,
+          "abs_contrib_ugm3": 8.787,
+          "direction": "Giảm đỉnh (-)"
+        }
+      ],
+      "temporal_lag_hotspots": [
+        {
+          "lag_hours": 1,
+          "ig_contrib_ugm3": -77.632,
+          "share_pct": 18.84
+        },
+        {
+          "lag_hours": 12,
+          "ig_contrib_ugm3": 38.957,
+          "share_pct": 12.12
+        },
+        {
+          "lag_hours": 7,
+          "ig_contrib_ugm3": 14.823,
+          "share_pct": 3.66
+        },
+        {
+          "lag_hours": 25,
+          "ig_contrib_ugm3": 12.642,
+          "share_pct": 3.41
+        },
+        {
+          "lag_hours": 36,
+          "ig_contrib_ugm3": -6.865,
+          "share_pct": 2.73
+        }
+      ]
+    },
+    {
+      "sample_index": 251,
+      "predicted_peak_step": 10,
+      "predicted_peak_ugm3": 374.52,
+      "actual_peak_ugm3": 634.0,
+      "top_variable_drivers": [
+        {
+          "variable": "pm2.5",
+          "ig_peak_contrib_ugm3": 157.893,
+          "abs_contrib_ugm3": 157.893,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "pm10",
+          "ig_peak_contrib_ugm3": -109.204,
+          "abs_contrib_ugm3": 109.204,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "pres",
+          "ig_peak_contrib_ugm3": 104.864,
+          "abs_contrib_ugm3": 104.864,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "temp",
+          "ig_peak_contrib_ugm3": 85.23,
+          "abs_contrib_ugm3": 85.23,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "month_cycle",
+          "ig_peak_contrib_ugm3": -43.284,
+          "abs_contrib_ugm3": 43.284,
+          "direction": "Giảm đỉnh (-)"
+        },
+        {
+          "variable": "wd",
+          "ig_peak_contrib_ugm3": 38.568,
+          "abs_contrib_ugm3": 38.568,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "co",
+          "ig_peak_contrib_ugm3": 35.396,
+          "abs_contrib_ugm3": 35.396,
+          "direction": "Đẩy tăng đỉnh (+)"
+        },
+        {
+          "variable": "wspm",
+          "ig_peak_contrib_ugm3": 34.121,
+          "abs_contrib_ugm3": 34.121,
+          "direction": "Đẩy tăng đỉnh (+)"
+        }
+      ],
+      "temporal_lag_hotspots": [
+        {
+          "lag_hours": 1,
+          "ig_contrib_ugm3": 26.278,
+          "share_pct": 12.3
+        },
+        {
+          "lag_hours": 12,
+          "ig_contrib_ugm3": 80.697,
+          "share_pct": 6.98
+        },
+        {
+          "lag_hours": 13,
+          "ig_contrib_ugm3": 25.921,
+          "share_pct": 4.33
+        },
+        {
+          "lag_hours": 37,
+          "ig_contrib_ugm3": -4.327,
+          "share_pct": 3.85
+        },
+        {
+          "lag_hours": 43,
+          "ig_contrib_ugm3": -19.393,
+          "share_pct": 2.93
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+﻿failure_mode,spike_count,mean_mae_ugm3,mean_actual_peak_ugm3,mean_predicted_peak_ugm3,mean_peak_error_ugm3,mean_phase_lag_h,mean_surge_from_t0_ugm3,mean_dewp_delta_z,mean_last_wspm_z,share_of_spikes_pct
+Severe_Underprediction,108,92.43,324.68,155.05,169.63,0.44,162.6,0.154,-0.34,76.06
+Phase_Lag_Shift,20,70.23,236.95,219.87,17.08,3.4,42.05,0.291,-0.398,14.08
+Accurate_Spike_Forecast,8,87.45,291.88,281.58,10.3,0.38,59.5,0.171,-0.524,5.63
+Overprediction_Persistence,6,121.13,265.67,338.21,-72.54,-0.67,7.67,0.098,-0.705,4.23

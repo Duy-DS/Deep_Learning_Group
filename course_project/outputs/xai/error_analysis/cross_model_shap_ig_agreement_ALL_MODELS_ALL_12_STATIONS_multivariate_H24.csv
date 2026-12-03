@@ -1,0 +1,5 @@
+﻿model,spearman_rho,spearman_p_value,kendall_tau,kendall_p_value,top5_jaccard,sign_agreement_rate_pct
+LSTM,0.8989,1.2e-05,0.7582,3.9e-05,0.6667,50.0
+DLINEAR,0.9901,0.0,0.9503,2e-06,1.0,78.57
+INFORMER,0.9473,0.0,0.8681,1e-06,0.6667,85.71
+PATCHTST,0.9385,1e-06,0.8022,9e-06,0.6667,78.57
