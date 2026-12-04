@@ -184,6 +184,62 @@ class ArtifactResolver:
             )
         return scaler
 
+    def _instantiate_model_from_checkpoint(
+        self,
+        ckpt_path: Path,
+        torch_device: torch.device,
+        default_model_name: Optional[str] = None,
+        default_mode: Optional[str] = None,
+        default_horizon: Optional[int] = None,
+    ) -> tuple[nn.Module, Dict[str, Any], str, str, int, int, List[str]]:
+        """Khởi tạo kiến trúc khớp metadata (`model_kwargs`, `wrappers`) và nạp `strict=True`."""
+        raw_obj = torch.load(ckpt_path, map_location=torch_device, weights_only=True)
+        if isinstance(raw_obj, dict) and "model_state_dict" in raw_obj:
+            state_dict = raw_obj["model_state_dict"]
+            meta = {k: v for k, v in raw_obj.items() if k != "model_state_dict"}
+            use_wrappers = bool(meta.get("use_wrappers", True))
+        else:
+            state_dict = raw_obj
+            meta = {}
+            use_wrappers = any(
+                k.startswith(("model.", "backbone.", "res_scale", "station_bias"))
+                for k in state_dict.keys()
+            )
+
+        model_name = str(default_model_name or meta.get("model_name", "patchtst")).strip().lower()
+        mode = str(default_mode or meta.get("mode", "multivariate")).strip().lower()
+        lookback = int(meta.get("lookback", 96))
+        ckpt_horizon = int(meta.get("horizon", default_horizon if default_horizon is not None else 24))
+        in_features = int(meta.get("in_features", 1 if mode == "univariate" else 31))
+        dropout = float(meta.get("dropout", 0.4))
+        feature_cols = list(meta.get("feature_cols", []))
+
+        # Tương thích ngược với checkpoint legacy không lưu khóa `use_residual_anchor` trong metadata.
+        if "use_residual_anchor" in meta:
+            use_residual_anchor = bool(meta["use_residual_anchor"])
+        else:
+            use_residual_anchor = any(
+                k.startswith(("res_scale", "station_bias")) for k in state_dict.keys()
+            )
+        use_revin_wrapper = meta.get("use_revin_wrapper", None)
+        model_kwargs = meta.get("model_kwargs", None)
+
+        model = build_model(
+            model_name=model_name,
+            lookback=lookback,
+            horizon=ckpt_horizon,
+            in_features=in_features,
+            device=torch_device,
+            dropout=dropout,
+            use_wrappers=use_wrappers,
+            use_residual_anchor=use_residual_anchor,
+            use_revin_wrapper=use_revin_wrapper,
+            model_kwargs=model_kwargs,
+        )
+        model.load_state_dict(state_dict, strict=True)
+        model.eval()
+        return model, meta, model_name, mode, ckpt_horizon, in_features, feature_cols
+
     def load_model_bundle(
         self,
         model_name: str,
@@ -246,36 +302,13 @@ class ArtifactResolver:
                 source = "dvc"
 
         torch_device = torch.device(device)
-        raw_obj = torch.load(ckpt_path, map_location=torch_device, weights_only=True)
-        if isinstance(raw_obj, dict) and "model_state_dict" in raw_obj:
-            state_dict = raw_obj["model_state_dict"]
-            meta = {k: v for k, v in raw_obj.items() if k != "model_state_dict"}
-            use_wrappers = bool(meta.get("use_wrappers", True))
-        else:
-            state_dict = raw_obj
-            meta = {}
-            use_wrappers = any(
-                k.startswith(("model.", "backbone.", "res_scale", "station_bias"))
-                for k in state_dict.keys()
-            )
-
-        lookback = int(meta.get("lookback", 96))
-        ckpt_horizon = int(meta.get("horizon", horizon))
-        in_features = int(meta.get("in_features", 1 if mode == "univariate" else 31))
-        dropout = float(meta.get("dropout", 0.4))
-        feature_cols = list(meta.get("feature_cols", []))
-
-        model = build_model(
-            model_name=model_name,
-            lookback=lookback,
-            horizon=ckpt_horizon,
-            in_features=in_features,
-            device=torch_device,
-            dropout=dropout,
-            use_wrappers=use_wrappers,
+        model, meta, _, _, _, in_features, feature_cols = self._instantiate_model_from_checkpoint(
+            ckpt_path=ckpt_path,
+            torch_device=torch_device,
+            default_model_name=model_name,
+            default_mode=mode,
+            default_horizon=horizon,
         )
-        model.load_state_dict(state_dict)
-        model.eval()
 
         scaler: Optional[StandardScaler] = None
         if scaler_path is not None and scaler_path.exists():
@@ -317,38 +350,10 @@ class ArtifactResolver:
                 raise FileNotFoundError(f"Không tìm thấy checkpoint tại: {ckpt_path}")
 
         torch_device = torch.device(device)
-        raw_obj = torch.load(ckpt_path, map_location=torch_device, weights_only=True)
-        if isinstance(raw_obj, dict) and "model_state_dict" in raw_obj:
-            state_dict = raw_obj["model_state_dict"]
-            meta = {k: v for k, v in raw_obj.items() if k != "model_state_dict"}
-            use_wrappers = bool(meta.get("use_wrappers", True))
-        else:
-            state_dict = raw_obj
-            meta = {}
-            use_wrappers = any(
-                k.startswith(("model.", "backbone.", "res_scale", "station_bias"))
-                for k in state_dict.keys()
-            )
-
-        model_name = str(meta.get("model_name", "patchtst")).strip().lower()
-        mode = str(meta.get("mode", "multivariate")).strip().lower()
-        lookback = int(meta.get("lookback", 96))
-        horizon = int(meta.get("horizon", 24))
-        in_features = int(meta.get("in_features", 1 if mode == "univariate" else 31))
-        dropout = float(meta.get("dropout", 0.4))
-        feature_cols = list(meta.get("feature_cols", []))
-
-        model = build_model(
-            model_name=model_name,
-            lookback=lookback,
-            horizon=horizon,
-            in_features=in_features,
-            device=torch_device,
-            dropout=dropout,
-            use_wrappers=use_wrappers,
+        model, meta, _, mode, _, in_features, feature_cols = self._instantiate_model_from_checkpoint(
+            ckpt_path=ckpt_path,
+            torch_device=torch_device,
         )
-        model.load_state_dict(state_dict)
-        model.eval()
 
         # Tự động dò tệp scaler đồng hành theo mode (cùng thư mục checkpoint hoặc outputs/checkpoints/global)
         default_scaler = self._resolve_scaler_path(mode=mode)
