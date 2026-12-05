@@ -122,18 +122,18 @@ def test_clean_dataset_builder_detects_partially_scaled_dataframe() -> None:
 
 
 def test_three_generation_evolution_tracker_loads_all_three_generations() -> None:
-    """Kiểm chứng đọc đầy đủ dữ liệu 3 đời Toàn -> Trí -> Vỹ cho 4 mô hình x 4 chân trời."""
+    """Kiểm chứng đọc đầy đủ dữ liệu 3 phiên bản v1 -> v2 -> v3 cho 4 mô hình x 4 chân trời."""
     tracker = ThreeGenerationEvolutionTracker(".")
     changelog = tracker.get_changelog_df()
     assert len(changelog) == 3
 
     long_df, wide_df = tracker.get_pretrain_evolution_df()
     assert len(wide_df) == 16
-    assert set(long_df["gen_id"].unique()) == {"gen1_toan", "gen2_tri", "gen3_vy"}
+    assert set(long_df["gen_id"].unique()) == {"v1", "v2", "v3"}
 
-    # Xác nhận Informer H48 Đời 3 Vỹ cải thiện rõ so với Đời 2 Trí
+    # Xác nhận Informer H48 v3 cải thiện rõ so với v2
     inf48 = wide_df[(wide_df["Horizon"] == 48) & (wide_df["Model"] == "INFORMER")].iloc[0]
-    assert inf48["G3_Vy_MSE"] < inf48["G2_Tri_MSE"]
+    assert inf48["V3_MSE"] < inf48["V2_MSE"]
 
     ft_h24, ft_multi_h, ft_bench = tracker.get_finetune_evolution_dfs()
     assert not ft_h24.empty

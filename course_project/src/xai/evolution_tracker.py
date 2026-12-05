@@ -1,4 +1,4 @@
-"""Mô-đun OOP theo dõi và đối chiếu tiến hóa mô hình qua 3 thế hệ (Toàn → Trí → Vỹ Chốt).
+"""Mô-đun OOP theo dõi và đối chiếu tiến hóa mô hình qua 3 phiên bản (v1 → v2 → v3).
 
 Trích xuất số liệu thực nghiệm và checkpoint lịch sử trực tiếp từ các nhánh Git
 (`origin/feat/BPM25_WP03_SOTA_Alb_update`, `origin/fix/BPM25_WP03_sota-peak-capture`,
@@ -23,11 +23,11 @@ from src.mlops.artifact_resolver import ArtifactResolver, ModelBundle
 
 @dataclass(frozen=True)
 class GenerationSpec:
-    """Đặc tả định danh một thế hệ phát triển mô hình trong nhóm."""
+    """Đặc tả định danh một phiên bản phát triển mô hình trong nhóm."""
 
     gen_id: str
     order: int
-    author: str
+    version_tag: str
     short_label: str
     display_name: str
     git_ref: Optional[str]
@@ -36,85 +36,85 @@ class GenerationSpec:
     timestamp: str
 
 
-GEN1_TOAN = GenerationSpec(
-    gen_id="gen1_toan",
+GEN1_V1 = GenerationSpec(
+    gen_id="v1",
     order=1,
-    author="Đinh Thái Toàn",
-    short_label="Toan_G1",
-    display_name="Đời 1 — Toàn (WP03 SOTA gốc)",
+    version_tag="v1",
+    short_label="v1",
+    display_name="Phiên bản v1 (WP03 SOTA gốc)",
     git_ref="origin/feat/BPM25_WP03_SOTA_Alb_update",
     commit_hint="9cf9b89a",
     branch_name="feat/BPM25_WP03_SOTA_Alb_update",
     timestamp="2026-11-21..26",
 )
 
-GEN2_TRI = GenerationSpec(
-    gen_id="gen2_tri",
+GEN2_V2 = GenerationSpec(
+    gen_id="v2",
     order=2,
-    author="Trí",
-    short_label="Tri_G2",
-    display_name="Đời 2 — Trí (Peak Capture)",
+    version_tag="v2",
+    short_label="v2",
+    display_name="Phiên bản v2 (Peak Capture)",
     git_ref="origin/fix/BPM25_WP03_sota-peak-capture",
     commit_hint="3810e164",
     branch_name="fix/BPM25_WP03_sota-peak-capture",
     timestamp="2026-11-26..28",
 )
 
-GEN3_VY = GenerationSpec(
-    gen_id="gen3_vy",
+GEN3_V3 = GenerationSpec(
+    gen_id="v3",
     order=3,
-    author="Trần Chí Vỹ",
-    short_label="Vy_G3",
-    display_name="Đời 3 — Vỹ (Chốt cuối)",
+    version_tag="v3",
+    short_label="v3",
+    display_name="Phiên bản v3 (Chốt cuối)",
     git_ref=None,  # Đọc trực tiếp từ thư mục outputs/ cục bộ của nhánh chốt hiện tại
-    commit_hint="51aaebeb",
+    commit_hint="89cd0ec9",
     branch_name="feat/BPM25_T0304_finetune-4-strategies-benchmark",
     timestamp="2026-12-02..05",
 )
 
-GENERATION_SPECS: Tuple[GenerationSpec, ...] = (GEN1_TOAN, GEN2_TRI, GEN3_VY)
+GENERATION_SPECS: Tuple[GenerationSpec, ...] = (GEN1_V1, GEN2_V2, GEN3_V3)
 
 # Bản sao lưu tham chiếu đã kiểm chứng từ 3 nhánh Git (dùng khi chạy ở môi trường tách rời không có remote)
 _FALLBACK_ABLATION2_ROWS: List[Dict[str, Any]] = [
-    # Đời 1 — Toàn (9cf9b89a)
-    {"gen_id": "gen1_toan", "horizon": 24, "model": "lstm", "trainable_params": 217649, "mse_mean": 1.000061, "mse_std": 0.010051, "rmse_mean": 1.000022, "mae_mean": 0.624369, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 24, "model": "dlinear", "trainable_params": 4713, "mse_mean": 0.868776, "mse_std": 0.030116, "rmse_mean": 0.931987, "mae_mean": 0.612120, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 24, "model": "informer", "trainable_params": 472090, "mse_mean": 0.922055, "mse_std": 0.022502, "rmse_mean": 0.960190, "mae_mean": 0.628022, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 24, "model": "patchtst", "trainable_params": 85902, "mse_mean": 0.975832, "mse_std": 0.031074, "rmse_mean": 0.987759, "mae_mean": 0.633889, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 48, "model": "lstm", "trainable_params": 220769, "mse_mean": 1.515698, "mse_std": 0.049806, "rmse_mean": 1.231027, "mae_mean": 0.821279, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 48, "model": "dlinear", "trainable_params": 9393, "mse_mean": 1.168031, "mse_std": 0.027638, "rmse_mean": 1.080705, "mae_mean": 0.761455, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 48, "model": "informer", "trainable_params": 472114, "mse_mean": 1.328981, "mse_std": 0.029171, "rmse_mean": 1.152768, "mae_mean": 0.810324, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 48, "model": "patchtst", "trainable_params": 102846, "mse_mean": 1.540984, "mse_std": 0.020509, "rmse_mean": 1.241346, "mae_mean": 0.844771, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 96, "model": "lstm", "trainable_params": 227009, "mse_mean": 1.871432, "mse_std": 0.030215, "rmse_mean": 1.367973, "mae_mean": 0.967005, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 96, "model": "dlinear", "trainable_params": 18753, "mse_mean": 1.373647, "mse_std": 0.037478, "rmse_mean": 1.171954, "mae_mean": 0.862372, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 96, "model": "informer", "trainable_params": 472162, "mse_mean": 1.648650, "mse_std": 0.016738, "rmse_mean": 1.283987, "mae_mean": 0.935697, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 96, "model": "patchtst", "trainable_params": 136734, "mse_mean": 1.918450, "mse_std": 0.025077, "rmse_mean": 1.385061, "mae_mean": 0.994819, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 192, "model": "lstm", "trainable_params": 239489, "mse_mean": 2.185734, "mse_std": 0.052456, "rmse_mean": 1.478352, "mae_mean": 1.060701, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 192, "model": "dlinear", "trainable_params": 37473, "mse_mean": 1.494415, "mse_std": 0.019277, "rmse_mean": 1.222445, "mae_mean": 0.910705, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 192, "model": "informer", "trainable_params": 472258, "mse_mean": 1.804310, "mse_std": 0.021195, "rmse_mean": 1.343230, "mae_mean": 0.993946, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    {"gen_id": "gen1_toan", "horizon": 192, "model": "patchtst", "trainable_params": 204510, "mse_mean": 2.161777, "mse_std": 0.007552, "rmse_mean": 1.470297, "mae_mean": 1.065133, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
-    # Đời 2 — Trí (3810e164)
-    {"gen_id": "gen2_tri", "horizon": 24, "model": "lstm", "trainable_params": 217624, "mse_mean": 1.222648, "mse_std": 0.137239, "rmse_mean": 1.104605, "mae_mean": 0.748664, "peak_capture_ratio_mean": 0.7364, "spike_mae_ugm3_mean": 107.92},
-    {"gen_id": "gen2_tri", "horizon": 24, "model": "dlinear", "trainable_params": 4688, "mse_mean": 0.820924, "mse_std": 0.014675, "rmse_mean": 0.906024, "mae_mean": 0.607865, "peak_capture_ratio_mean": 0.6633, "spike_mae_ugm3_mean": 84.32},
-    {"gen_id": "gen2_tri", "horizon": 24, "model": "informer", "trainable_params": 483841, "mse_mean": 0.947269, "mse_std": 0.086546, "rmse_mean": 0.972616, "mae_mean": 0.619682, "peak_capture_ratio_mean": 0.6977, "spike_mae_ugm3_mean": 86.52},
-    {"gen_id": "gen2_tri", "horizon": 24, "model": "patchtst", "trainable_params": 762171, "mse_mean": 0.847124, "mse_std": 0.050681, "rmse_mean": 0.920117, "mae_mean": 0.586496, "peak_capture_ratio_mean": 0.7401, "spike_mae_ugm3_mean": 83.13},
-    {"gen_id": "gen2_tri", "horizon": 48, "model": "lstm", "trainable_params": 220720, "mse_mean": 1.377658, "mse_std": 0.117815, "rmse_mean": 1.173038, "mae_mean": 0.847329, "peak_capture_ratio_mean": 0.6646, "spike_mae_ugm3_mean": 118.75},
-    {"gen_id": "gen2_tri", "horizon": 48, "model": "dlinear", "trainable_params": 9344, "mse_mean": 1.110468, "mse_std": 0.000468, "rmse_mean": 1.053787, "mae_mean": 0.755390, "peak_capture_ratio_mean": 0.5946, "spike_mae_ugm3_mean": 107.30},
-    {"gen_id": "gen2_tri", "horizon": 48, "model": "informer", "trainable_params": 486913, "mse_mean": 1.440331, "mse_std": 0.252961, "rmse_mean": 1.196884, "mae_mean": 0.816589, "peak_capture_ratio_mean": 0.7054, "spike_mae_ugm3_mean": 108.18},
-    {"gen_id": "gen2_tri", "horizon": 48, "model": "patchtst", "trainable_params": 811371, "mse_mean": 1.276247, "mse_std": 0.023507, "rmse_mean": 1.129679, "mae_mean": 0.764741, "peak_capture_ratio_mean": 0.6977, "spike_mae_ugm3_mean": 108.23},
-    {"gen_id": "gen2_tri", "horizon": 96, "model": "lstm", "trainable_params": 226912, "mse_mean": 1.460400, "mse_std": 0.056585, "rmse_mean": 1.208317, "mae_mean": 0.912636, "peak_capture_ratio_mean": 0.5914, "spike_mae_ugm3_mean": 130.05},
-    {"gen_id": "gen2_tri", "horizon": 96, "model": "dlinear", "trainable_params": 18656, "mse_mean": 1.381296, "mse_std": 0.048601, "rmse_mean": 1.175164, "mae_mean": 0.883877, "peak_capture_ratio_mean": 0.5372, "spike_mae_ugm3_mean": 130.66},
-    {"gen_id": "gen2_tri", "horizon": 96, "model": "informer", "trainable_params": 493057, "mse_mean": 1.443160, "mse_std": 0.245367, "rmse_mean": 1.198536, "mae_mean": 0.856812, "peak_capture_ratio_mean": 0.5552, "spike_mae_ugm3_mean": 126.89},
-    {"gen_id": "gen2_tri", "horizon": 96, "model": "patchtst", "trainable_params": 1038859, "mse_mean": 1.431977, "mse_std": 0.097019, "rmse_mean": 1.196185, "mae_mean": 0.872544, "peak_capture_ratio_mean": 0.6386, "spike_mae_ugm3_mean": 120.40},
-    {"gen_id": "gen2_tri", "horizon": 192, "model": "lstm", "trainable_params": 239296, "mse_mean": 1.544573, "mse_std": 0.000670, "rmse_mean": 1.242808, "mae_mean": 0.937657, "peak_capture_ratio_mean": 0.4712, "spike_mae_ugm3_mean": 147.42},
-    {"gen_id": "gen2_tri", "horizon": 192, "model": "dlinear", "trainable_params": 37280, "mse_mean": 1.477078, "mse_std": 0.023303, "rmse_mean": 1.215326, "mae_mean": 0.928116, "peak_capture_ratio_mean": 0.4849, "spike_mae_ugm3_mean": 132.63},
-    {"gen_id": "gen2_tri", "horizon": 192, "model": "informer", "trainable_params": 505345, "mse_mean": 1.575506, "mse_std": 0.159898, "rmse_mean": 1.254135, "mae_mean": 0.945924, "peak_capture_ratio_mean": 0.4574, "spike_mae_ugm3_mean": 132.45},
-    {"gen_id": "gen2_tri", "horizon": 192, "model": "patchtst", "trainable_params": 1377035, "mse_mean": 1.461114, "mse_std": 0.006120, "rmse_mean": 1.208764, "mae_mean": 0.924285, "peak_capture_ratio_mean": 0.4941, "spike_mae_ugm3_mean": 132.90},
+    # Phiên bản v1 (9cf9b89a)
+    {"gen_id": "v1", "horizon": 24, "model": "lstm", "trainable_params": 217649, "mse_mean": 1.000061, "mse_std": 0.010051, "rmse_mean": 1.000022, "mae_mean": 0.624369, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 24, "model": "dlinear", "trainable_params": 4713, "mse_mean": 0.868776, "mse_std": 0.030116, "rmse_mean": 0.931987, "mae_mean": 0.612120, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 24, "model": "informer", "trainable_params": 472090, "mse_mean": 0.922055, "mse_std": 0.022502, "rmse_mean": 0.960190, "mae_mean": 0.628022, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 24, "model": "patchtst", "trainable_params": 85902, "mse_mean": 0.975832, "mse_std": 0.031074, "rmse_mean": 0.987759, "mae_mean": 0.633889, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 48, "model": "lstm", "trainable_params": 220769, "mse_mean": 1.515698, "mse_std": 0.049806, "rmse_mean": 1.231027, "mae_mean": 0.821279, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 48, "model": "dlinear", "trainable_params": 9393, "mse_mean": 1.168031, "mse_std": 0.027638, "rmse_mean": 1.080705, "mae_mean": 0.761455, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 48, "model": "informer", "trainable_params": 472114, "mse_mean": 1.328981, "mse_std": 0.029171, "rmse_mean": 1.152768, "mae_mean": 0.810324, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 48, "model": "patchtst", "trainable_params": 102846, "mse_mean": 1.540984, "mse_std": 0.020509, "rmse_mean": 1.241346, "mae_mean": 0.844771, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 96, "model": "lstm", "trainable_params": 227009, "mse_mean": 1.871432, "mse_std": 0.030215, "rmse_mean": 1.367973, "mae_mean": 0.967005, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 96, "model": "dlinear", "trainable_params": 18753, "mse_mean": 1.373647, "mse_std": 0.037478, "rmse_mean": 1.171954, "mae_mean": 0.862372, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 96, "model": "informer", "trainable_params": 472162, "mse_mean": 1.648650, "mse_std": 0.016738, "rmse_mean": 1.283987, "mae_mean": 0.935697, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 96, "model": "patchtst", "trainable_params": 136734, "mse_mean": 1.918450, "mse_std": 0.025077, "rmse_mean": 1.385061, "mae_mean": 0.994819, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 192, "model": "lstm", "trainable_params": 239489, "mse_mean": 2.185734, "mse_std": 0.052456, "rmse_mean": 1.478352, "mae_mean": 1.060701, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 192, "model": "dlinear", "trainable_params": 37473, "mse_mean": 1.494415, "mse_std": 0.019277, "rmse_mean": 1.222445, "mae_mean": 0.910705, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 192, "model": "informer", "trainable_params": 472258, "mse_mean": 1.804310, "mse_std": 0.021195, "rmse_mean": 1.343230, "mae_mean": 0.993946, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    {"gen_id": "v1", "horizon": 192, "model": "patchtst", "trainable_params": 204510, "mse_mean": 2.161777, "mse_std": 0.007552, "rmse_mean": 1.470297, "mae_mean": 1.065133, "peak_capture_ratio_mean": None, "spike_mae_ugm3_mean": None},
+    # Phiên bản v2 (3810e164)
+    {"gen_id": "v2", "horizon": 24, "model": "lstm", "trainable_params": 217624, "mse_mean": 1.222648, "mse_std": 0.137239, "rmse_mean": 1.104605, "mae_mean": 0.748664, "peak_capture_ratio_mean": 0.7364, "spike_mae_ugm3_mean": 107.92},
+    {"gen_id": "v2", "horizon": 24, "model": "dlinear", "trainable_params": 4688, "mse_mean": 0.820924, "mse_std": 0.014675, "rmse_mean": 0.906024, "mae_mean": 0.607865, "peak_capture_ratio_mean": 0.6633, "spike_mae_ugm3_mean": 84.32},
+    {"gen_id": "v2", "horizon": 24, "model": "informer", "trainable_params": 483841, "mse_mean": 0.947269, "mse_std": 0.086546, "rmse_mean": 0.972616, "mae_mean": 0.619682, "peak_capture_ratio_mean": 0.6977, "spike_mae_ugm3_mean": 86.52},
+    {"gen_id": "v2", "horizon": 24, "model": "patchtst", "trainable_params": 762171, "mse_mean": 0.847124, "mse_std": 0.050681, "rmse_mean": 0.920117, "mae_mean": 0.586496, "peak_capture_ratio_mean": 0.7401, "spike_mae_ugm3_mean": 83.13},
+    {"gen_id": "v2", "horizon": 48, "model": "lstm", "trainable_params": 220720, "mse_mean": 1.377658, "mse_std": 0.117815, "rmse_mean": 1.173038, "mae_mean": 0.847329, "peak_capture_ratio_mean": 0.6646, "spike_mae_ugm3_mean": 118.75},
+    {"gen_id": "v2", "horizon": 48, "model": "dlinear", "trainable_params": 9344, "mse_mean": 1.110468, "mse_std": 0.000468, "rmse_mean": 1.053787, "mae_mean": 0.755390, "peak_capture_ratio_mean": 0.5946, "spike_mae_ugm3_mean": 107.30},
+    {"gen_id": "v2", "horizon": 48, "model": "informer", "trainable_params": 486913, "mse_mean": 1.440331, "mse_std": 0.252961, "rmse_mean": 1.196884, "mae_mean": 0.816589, "peak_capture_ratio_mean": 0.7054, "spike_mae_ugm3_mean": 108.18},
+    {"gen_id": "v2", "horizon": 48, "model": "patchtst", "trainable_params": 811371, "mse_mean": 1.276247, "mse_std": 0.023507, "rmse_mean": 1.129679, "mae_mean": 0.764741, "peak_capture_ratio_mean": 0.6977, "spike_mae_ugm3_mean": 108.23},
+    {"gen_id": "v2", "horizon": 96, "model": "lstm", "trainable_params": 226912, "mse_mean": 1.460400, "mse_std": 0.056585, "rmse_mean": 1.208317, "mae_mean": 0.912636, "peak_capture_ratio_mean": 0.5914, "spike_mae_ugm3_mean": 130.05},
+    {"gen_id": "v2", "horizon": 96, "model": "dlinear", "trainable_params": 18656, "mse_mean": 1.381296, "mse_std": 0.048601, "rmse_mean": 1.175164, "mae_mean": 0.883877, "peak_capture_ratio_mean": 0.5372, "spike_mae_ugm3_mean": 130.66},
+    {"gen_id": "v2", "horizon": 96, "model": "informer", "trainable_params": 493057, "mse_mean": 1.443160, "mse_std": 0.245367, "rmse_mean": 1.198536, "mae_mean": 0.856812, "peak_capture_ratio_mean": 0.5552, "spike_mae_ugm3_mean": 126.89},
+    {"gen_id": "v2", "horizon": 96, "model": "patchtst", "trainable_params": 1038859, "mse_mean": 1.431977, "mse_std": 0.097019, "rmse_mean": 1.196185, "mae_mean": 0.872544, "peak_capture_ratio_mean": 0.6386, "spike_mae_ugm3_mean": 120.40},
+    {"gen_id": "v2", "horizon": 192, "model": "lstm", "trainable_params": 239296, "mse_mean": 1.544573, "mse_std": 0.000670, "rmse_mean": 1.242808, "mae_mean": 0.937657, "peak_capture_ratio_mean": 0.4712, "spike_mae_ugm3_mean": 147.42},
+    {"gen_id": "v2", "horizon": 192, "model": "dlinear", "trainable_params": 37280, "mse_mean": 1.477078, "mse_std": 0.023303, "rmse_mean": 1.215326, "mae_mean": 0.928116, "peak_capture_ratio_mean": 0.4849, "spike_mae_ugm3_mean": 132.63},
+    {"gen_id": "v2", "horizon": 192, "model": "informer", "trainable_params": 505345, "mse_mean": 1.575506, "mse_std": 0.159898, "rmse_mean": 1.254135, "mae_mean": 0.945924, "peak_capture_ratio_mean": 0.4574, "spike_mae_ugm3_mean": 132.45},
+    {"gen_id": "v2", "horizon": 192, "model": "patchtst", "trainable_params": 1377035, "mse_mean": 1.461114, "mse_std": 0.006120, "rmse_mean": 1.208764, "mae_mean": 0.924285, "peak_capture_ratio_mean": 0.4941, "spike_mae_ugm3_mean": 132.90},
 ]
 
 
 class ThreeGenerationEvolutionTracker:
-    """Theo dõi toàn bộ quy trình tiến hóa 3 đời mô hình (`Toàn → Trí → Vỹ Chốt`)."""
+    """Theo dõi toàn bộ quy trình tiến hóa 3 phiên bản mô hình (`v1 → v2 → v3`)."""
 
     def __init__(self, project_root: Path | str = ".") -> None:
         """Khởi tạo tracker với đường dẫn gốc `course_project`.
@@ -174,12 +174,11 @@ class ThreeGenerationEvolutionTracker:
             return None
 
     def get_changelog_df(self) -> pd.DataFrame:
-        """Trả về bảng nhật ký giải trình quy trình cải tiến qua 3 thế hệ."""
+        """Trả về bảng nhật ký giải trình quy trình cải tiến qua 3 phiên bản v1 → v2 → v3."""
         rows = [
             {
-                "Thế hệ": "1. Toàn (Gốc)",
-                "Tác giả": GEN1_TOAN.author,
-                "Nhánh / Commit": f"{GEN1_TOAN.branch_name} ({GEN1_TOAN.commit_hint})",
+                "Phiên bản": "v1 (WP03 SOTA gốc)",
+                "Nhánh / Commit": f"{GEN1_V1.branch_name} ({GEN1_V1.commit_hint})",
                 "Can thiệp Kỹ thuật Cốt lõi": (
                     "Thiết lập pipeline WP03 gốc: RevIN + ResidualAnchorWrapper trên cả LSTM/Informer/PatchTST; "
                     "PatchTST bản nhỏ (~85.9K params); Loss MSE tiêu chuẩn; Fine-tune 12 trạm H=24 (freeze_backbone)."
@@ -194,9 +193,8 @@ class ThreeGenerationEvolutionTracker:
                 ),
             },
             {
-                "Thế hệ": "2. Trí (Peak Capture)",
-                "Tác giả": GEN2_TRI.author,
-                "Nhánh / Commit": f"{GEN2_TRI.branch_name} ({GEN2_TRI.commit_hint})",
+                "Phiên bản": "v2 (Peak Capture)",
+                "Nhánh / Commit": f"{GEN2_V2.branch_name} ({GEN2_V2.commit_hint})",
                 "Can thiệp Kỹ thuật Cốt lõi": (
                     "Loại bỏ ResidualAnchorWrapper; nâng cấp PatchTST (762K–1.38M params với ExogenousPatchFusion) "
                     "& Informer; thêm PeakShapeLoss (peak_alpha=0.15, slope=0.05) + balanced_dev; stride=4."
@@ -211,9 +209,8 @@ class ThreeGenerationEvolutionTracker:
                 ),
             },
             {
-                "Thế hệ": "3. Vỹ (Chốt cuối)",
-                "Tác giả": GEN3_VY.author,
-                "Nhánh / Commit": f"{GEN3_VY.branch_name} ({GEN3_VY.commit_hint})",
+                "Phiên bản": "v3 (Chốt cuối)",
+                "Nhánh / Commit": f"{GEN3_V3.branch_name} ({GEN3_V3.commit_hint})",
                 "Can thiệp Kỹ thuật Cốt lõi": (
                     "Ổn định hóa Informer (lr=1e-4) & LSTM (lr=1.5e-4, dropout=0.35); tối ưu Fine-tune "
                     "(MSELoss + stride=2 + bs=64) & benchmark 4 chiến lược Cách B (head_only, discriminative_lr, "
@@ -232,7 +229,7 @@ class ThreeGenerationEvolutionTracker:
         return pd.DataFrame(rows)
 
     def get_pretrain_evolution_df(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """Tổng hợp bảng Pre-train đa chân trời (`H=24/48/96/192`) của cả 3 thế hệ.
+        """Tổng hợp bảng Pre-train đa chân trời (`H=24/48/96/192`) của cả 3 phiên bản v1/v2/v3.
 
         Trả về:
             Tuple `(long_df, comparison_wide_df)`.
@@ -251,7 +248,7 @@ class ThreeGenerationEvolutionTracker:
             work["gen_id"] = spec.gen_id
             work["gen_order"] = spec.order
             work["gen_label"] = spec.display_name
-            work["author"] = spec.author
+            work["version_tag"] = spec.version_tag
             work["model"] = work["model"].astype(str).str.strip().str.lower()
             work["horizon"] = work["horizon"].astype(int)
             for opt_col in ("peak_capture_ratio_mean", "spike_mae_ugm3_mean", "range_ratio_mean"):
@@ -261,14 +258,14 @@ class ThreeGenerationEvolutionTracker:
 
         long_df = pd.concat(frames, ignore_index=True)
 
-        # Tạo bảng đối chiếu ngang trực tiếp Toàn → Trí → Vỹ
+        # Tạo bảng đối chiếu ngang trực tiếp v1 → v2 → v3
         wide_rows: List[Dict[str, Any]] = []
         for horizon in (24, 48, 96, 192):
             for model in ("lstm", "dlinear", "informer", "patchtst"):
                 sub = long_df[(long_df["horizon"] == horizon) & (long_df["model"] == model)]
-                g1 = sub[sub["gen_id"] == "gen1_toan"]
-                g2 = sub[sub["gen_id"] == "gen2_tri"]
-                g3 = sub[sub["gen_id"] == "gen3_vy"]
+                g1 = sub[sub["gen_id"] == "v1"]
+                g2 = sub[sub["gen_id"] == "v2"]
+                g3 = sub[sub["gen_id"] == "v3"]
 
                 m1 = float(g1["mse_mean"].iloc[0]) if not g1.empty else float("nan")
                 m2 = float(g2["mse_mean"].iloc[0]) if not g2.empty else float("nan")
@@ -282,19 +279,19 @@ class ThreeGenerationEvolutionTracker:
                     {
                         "Horizon": horizon,
                         "Model": model.upper(),
-                        "G1_Toan_MSE": round(m1, 4) if pd.notna(m1) else None,
-                        "G2_Tri_MSE": round(m2, 4) if pd.notna(m2) else None,
-                        "G3_Vy_MSE": round(m3, 4) if pd.notna(m3) else None,
-                        "G2_vs_G1_%": round(d21, 2) if pd.notna(d21) else None,
-                        "G3_vs_G2_%": round(d32, 2) if pd.notna(d32) else None,
-                        "G3_vs_G1_%": round(d31, 2) if pd.notna(d31) else None,
-                        "G1_MAE": round(float(g1["mae_mean"].iloc[0]), 4) if not g1.empty else None,
-                        "G2_MAE": round(float(g2["mae_mean"].iloc[0]), 4) if not g2.empty else None,
-                        "G3_MAE": round(float(g3["mae_mean"].iloc[0]), 4) if not g3.empty else None,
-                        "G2_PeakCap": round(float(g2["peak_capture_ratio_mean"].iloc[0]), 4)
+                        "V1_MSE": round(m1, 4) if pd.notna(m1) else None,
+                        "V2_MSE": round(m2, 4) if pd.notna(m2) else None,
+                        "V3_MSE": round(m3, 4) if pd.notna(m3) else None,
+                        "V2_vs_V1_%": round(d21, 2) if pd.notna(d21) else None,
+                        "V3_vs_V2_%": round(d32, 2) if pd.notna(d32) else None,
+                        "V3_vs_V1_%": round(d31, 2) if pd.notna(d31) else None,
+                        "V1_MAE": round(float(g1["mae_mean"].iloc[0]), 4) if not g1.empty else None,
+                        "V2_MAE": round(float(g2["mae_mean"].iloc[0]), 4) if not g2.empty else None,
+                        "V3_MAE": round(float(g3["mae_mean"].iloc[0]), 4) if not g3.empty else None,
+                        "V2_PeakCap": round(float(g2["peak_capture_ratio_mean"].iloc[0]), 4)
                         if not g2.empty and pd.notna(g2["peak_capture_ratio_mean"].iloc[0])
                         else None,
-                        "G3_PeakCap": round(float(g3["peak_capture_ratio_mean"].iloc[0]), 4)
+                        "V3_PeakCap": round(float(g3["peak_capture_ratio_mean"].iloc[0]), 4)
                         if not g3.empty and pd.notna(g3["peak_capture_ratio_mean"].iloc[0])
                         else None,
                     }
@@ -374,7 +371,7 @@ class ThreeGenerationEvolutionTracker:
                 )
         ft_h24_df = pd.DataFrame(ft_h24_frames)
 
-        # Đa chân trời của Đời 3 Vỹ
+        # Đa chân trời của phiên bản v3
         multi_h_frames: List[pd.DataFrame] = []
         for h in (24, 48, 96, 192):
             df_h = self._read_csv_from_git_or_local(
@@ -397,7 +394,7 @@ class ThreeGenerationEvolutionTracker:
                 )
         ft_multi_h_df = pd.DataFrame(multi_h_frames)
 
-        # Benchmark 4 chiến lược Cách B (chỉ Đời 3 Vỹ)
+        # Benchmark 4 chiến lược Cách B (phiên bản v3)
         bench_df = self._read_csv_from_git_or_local(
             None, "outputs/reports/finetune_strategy_benchmark_summary_multivariate_H24.csv"
         )
@@ -413,7 +410,7 @@ class ThreeGenerationEvolutionTracker:
         horizon: int = 24,
         device: str = "cpu",
     ) -> ModelBundle:
-        """Nạp checkpoint lịch sử của Đời 1 hoặc Đời 2 trực tiếp từ Git (không làm bẩn cây thư mục)."""
+        """Nạp checkpoint lịch sử của phiên bản v1 hoặc v2 trực tiếp từ Git (không làm bẩn cây thư mục)."""
         if spec.git_ref is None:
             return self.resolver.load_model_bundle(
                 model_name=model_name,

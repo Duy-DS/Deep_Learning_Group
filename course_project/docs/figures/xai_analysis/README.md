@@ -8,13 +8,13 @@ Thư mục này lưu trọn bộ **18 biểu đồ PNG** được xuất trực 
 
 | STT | Tệp hình PNG | Nội dung chính |
 | :---: | :--- | :--- |
-| 01 | [01_evolution_3gen_summary.png](./01_evolution_3gen_summary.png) | Tổng quan tiến hóa MSE Pre-train (`H=24..192`) và Fine-tuning 12 trạm qua 3 đời (`Toàn → Trí → Vỹ Chốt`) |
+| 01 | [01_evolution_3gen_summary.png](./01_evolution_3gen_summary.png) | Tổng quan tiến hóa MSE Pre-train (`H=24..192`) và Fine-tuning 12 trạm qua 3 phiên bản (`v1 → v2 → v3 Chốt`) |
 | 02 | [02_global_shap_vs_ig_all_models.png](./02_global_shap_vs_ig_all_models.png) | So sánh Global SHAP (%) vs Global Integrated Gradients (%) Top-10 biến hợp nhất trên 4 mô hình chốt (`LSTM`, `DLinear`, `Informer`, `PatchTST`) |
 | 03 | [03_physical_direction_and_16_wind.png](./03_physical_direction_and_16_wind.png) | Chiều tác động vật lý (`+` đẩy tăng vs `-` kìm hãm $\text{PM}_{2.5}$) và phân rã chi tiết 16 hướng gió `wd_*` trên `PatchTST` |
 | 04 | [04_xai_evolution_3gen_and_ft.png](./04_xai_evolution_3gen_and_ft.png) | Dịch chuyển cơ cấu tỷ trọng XAI (`PM2.5`, `Khí tượng`, `Tiền chất`, `Chu kỳ thời gian`) qua 3 đời & sau Fine-tune trạm cực đoan |
 | 05 | [05_regimes_and_failure_modes.png](./05_regimes_and_failure_modes.png) | MAE theo 4 chế độ ô nhiễm (`Clean`, `Moderate`, `Heavy Smog`, `Severe Haze`) & cơ cấu 4 dạng lỗi Smog Spikes |
 | 06 | [06_aqi_confusion_4models_gen3.png](./06_aqi_confusion_4models_gen3.png) | Ma trận nhầm lẫn cảnh báo AQI 4 cấp độ cho bộ 4 mô hình chốt Đời 3 (`LSTM`, `DLinear`, `Informer`, `PatchTST`) |
-| 07 | [07_aqi_confusion_evolution_and_rq3.png](./07_aqi_confusion_evolution_and_rq3.png) | Đối chiếu Ma trận nhầm lẫn AQI qua 3 đời (`Toàn → Trí → Vỹ`) và bằng chứng **RQ3** (`PatchTST` đa biến vs `PatchTST_UNI` đơn biến) |
+| 07 | [07_aqi_confusion_evolution_and_rq3.png](./07_aqi_confusion_evolution_and_rq3.png) | Đối chiếu Ma trận nhầm lẫn AQI qua 3 phiên bản (`v1 → v2 → v3`) và bằng chứng **RQ3** (`PatchTST` đa biến vs `PatchTST_UNI` đơn biến) |
 | 08 | [08_horizon_degradation_lt24_vs_24.png](./08_horizon_degradation_lt24_vs_24.png) | Đường cong suy giảm MAE từng giờ (`+1h..+24h`) và đối chiếu `< 24h` vs mốc `= 24h` |
 | 09 | [09_xai_horizon_shift_6h_12h_24h.png](./09_xai_horizon_shift_6h_12h_24h.png) | Dịch chuyển tỷ trọng IG (`%`) từ `+6h → +12h → +24h` cho `PatchTST` và `DLinear` |
 | 10 | [10_case1_extreme_24h_trajectory.png](./10_case1_extreme_24h_trajectory.png) | **Ca 1 (Đỉnh cực đoan nhất tập Test — Khung 24h):** Quỹ đạo 4 mô hình chốt + `PatchTST_UNI` |
@@ -25,4 +25,4 @@ Thư mục này lưu trọn bộ **18 biểu đồ PNG** được xuất trực 
 | 15 | [15_case1_extreme_12h_ig_heatmap.png](./15_case1_extreme_12h_ig_heatmap.png) | **Ca 1 (Khung 12h):** Bản đồ nhiệt IG `[12h × Top-10 Đặc trưng]` |
 | 16 | [16_case2_active_smog_24h_trajectory.png](./16_case2_active_smog_24h_trajectory.png) | **Ca 2 (Active Heavy Smog lịch sử `>=150` — Khung 24h):** Quỹ đạo 4 mô hình chốt + `PatchTST_UNI` |
 | 17 | [17_case2_active_smog_24h_ig_heatmap.png](./17_case2_active_smog_24h_ig_heatmap.png) | **Ca 2 (Active Smog):** Bản đồ nhiệt IG `[48h × Top-10 Đặc trưng]` |
-| 18 | [18_case2_3gen_and_ft_comparison.png](./18_case2_3gen_and_ft_comparison.png) | Đối chiếu trực tiếp quỹ đạo 3 đời (`Toàn → Trí → Vỹ`) trên Ca 2 & tác động Fine-tuning (`Global vs FT`) trên Ca 1 |
+| 18 | [18_case2_3gen_and_ft_comparison.png](./18_case2_3gen_and_ft_comparison.png) | Đối chiếu trực tiếp quỹ đạo 3 phiên bản (`v1 → v2 → v3`) trên Ca 2 & tác động Fine-tuning (`Global vs FT`) trên Ca 1 |

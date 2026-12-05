@@ -1,7 +1,7 @@
 # GHI CHÚ BẢO VỆ ĐỒ ÁN & TỔNG HỢP KẾT QUẢ CHÍNH THỨC (`DL-PM25-BJ`)
 
 - **Ngày cập nhật:** 2026-12-02 19:50 (UTC+7)
-- **Người thực hiện:** Trần Chí Vỹ (`RUN_OWNER=vy`)
+- **Phiên bản mô hình:** v3 (Chốt chính thức — `RUN_OWNER=v3`)
 - **Nhánh Git chuẩn:** `feat/BPM25_T0304_finetune-4-strategies-benchmark`
 - **Kho DagsHub MLOps:** https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning
 - **Báo cáo số liệu đầy đủ:** `docs/reports/T0304_T0602_261202_1745.md`
@@ -31,7 +31,7 @@ Toàn bộ thí nghiệm đã chạy trọn vẹn **3 seeds `[42, 1024, 2026]` �
 | `multivariate_H192` | **DLinear** | `BPM25_DLinear_multivariate_H192:v4` | `1.476717` | `0.926587` |
 | `univariate_H24` | **PatchTST** | `BPM25_PatchTST_univariate_H24:v3` | `0.840755` | `0.607608` |
 
-> **Ghi chú tài sản MLOps:** 261 tệp trọng số/dữ liệu đã đẩy lên DagsHub S3 (`dvc status -r dagshub` = `in sync`); MLflow tách rõ ngăn cá nhân `BPM25_vy_*` (khóa `champion`) và ngăn chính thức `BPM25_*` (`promoted_by=vy`).
+> **Ghi chú tài sản MLOps:** 261 tệp trọng số/dữ liệu đã đẩy lên DagsHub S3 (`dvc status -r dagshub` = `in sync`); MLflow tách rõ ngăn phiên bản `BPM25_v3_*` (khóa `champion`) và ngăn chính thức `BPM25_*` (`promoted_by=v3`).
 
 ---
 
@@ -102,7 +102,7 @@ Nhờ đồng nhất `loss_type="mse"`, `stride=2`, `batch_size=64` và triển 
 
 - [ ] **1. Bổ sung Baseline sàn `Persistence` & `Seasonal Naive (24h)`** trên `test.csv` (`H=24/48/96/192`, chạy CPU ~5 giây, không cần train lại).
 - [ ] **2. Xây dựng / Tích hợp Web Demo Streamlit (`WP05` — `src/app/main.py`):**
-  - Kiểm tra với **Nguyễn Công Trí** xem đã có code cục bộ chưa để tránh làm trùng.
+  - Kiểm tra nhánh/code cục bộ hiện có của nhóm xem đã triển khai chưa để tránh làm trùng.
   - Cắm trực tiếp `ArtifactResolver` + `champion_registry.json` + 192 checkpoint từng trạm + 8 hình XAI + bảng Ablation/Cách B; kiểm thử chạy thực tế với `streamlit run src/app/main.py` (và Docker).
 - [ ] **3. Cập nhật Báo cáo cuối kỳ, Slide & Notebook `02_xai_analysis.ipynb`:**
   - Thay số liệu bằng bảng chuẩn từ `docs/reports/T0304_T0602_261202_1745.md` và chèn 8 hình XAI mới.
@@ -113,7 +113,7 @@ Nhờ đồng nhất `loss_type="mse"`, `stride=2`, `batch_size=64` và triển 
 
 ---
 
-## 5. Nhắc nhanh Quy trình 2 Người Quản lý DagsHub (`vy` & đồng đội)
+## 5. Nhắc nhanh Quy trình Vận hành DagsHub (Phiên bản `v3` & Hợp nhất)
 
 - **Thử nghiệm / Debug cá nhân (khóa `champion`):**
   ```powershell

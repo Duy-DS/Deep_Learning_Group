@@ -3,7 +3,7 @@
 - **Mã đề tài:** `DL-PM25-BJ` (`beijing-pm25-deeplearning`)
 - **Nhánh Git:** `feat/BPM25_T0304_finetune-4-strategies-benchmark`
 - **Ngày lập:** 2026-12-04 (UTC+7)
-- **Người thực hiện:** Trần Chí Vỹ (`RUN_OWNER=vy`)
+- **Phiên bản mô hình:** v3 (Chốt chính thức — `RUN_OWNER=v3`)
 - **Kho lưu trữ MLOps (DagsHub):** https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning
 
 ---
