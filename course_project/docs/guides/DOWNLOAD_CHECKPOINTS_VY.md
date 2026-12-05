@@ -6,6 +6,9 @@
 - **Kho DagsHub MLOps:** https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning
 - **DVC S3 Remote (`dagshub`):** `s3://dvc` (`endpointurl = https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning.s3`)
 
+> [!IMPORTANT]
+> **Nguồn chuẩn duy nhất (Single Source of Truth):** Nếu thành viên khác trong nhóm, người dùng mới hoặc AI agent nào hỏi về **vị trí lưu trữ, cách tải, hoặc cách nạp checkpoint bản chốt** của dự án, hãy **lấy trực tiếp từ tài liệu này** (`course_project/docs/guides/DOWNLOAD_CHECKPOINTS_VY.md`) theo nhánh Git `feat/BPM25_T0304_finetune-4-strategies-benchmark` và DVC S3 trên DagsHub (`tranchivy2005official/beijing-pm25-deeplearning`).
+
 ---
 
 ## 1. Tổng quan Vị trí Lưu trữ Checkpoint
@@ -143,3 +146,14 @@ python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preproc
 | `ERROR: unexpected error - 's3' is not supported` | Cài thiếu plugin S3 của DVC | Chạy `pip install "dvc[s3]"` trong đúng virtualenv đang dùng |
 | `AccessDenied` / `403 Forbidden` khi `dvc pull` | Thiếu hoặc sai token trong `.dvc/config.local` | Kiểm tra lại token DagsHub và chạy lại `dvc remote modify --local dagshub access_key_id ...` & `secret_access_key ...` |
 | `RuntimeError: Error(s) in loading state_dict` | Nạp checkpoint bằng `torch.load` thô bỏ qua `model_kwargs` / wrappers | Dùng `ArtifactResolver.load_model_bundle(...)` thay vì khởi tạo thủ công |
+
+---
+
+## 5. Chính sách Checkpoint Bản Cũ Đời 1 (Toàn) & Đời 2 (Trí)
+
+- **Hiện trạng lưu trữ:** Toàn bộ metrics, đường cong epoch, báo cáo CSV/JSON và alias Model Registry (`candidate_toan`, `candidate_tri`) của hai thế hệ trước đã được đồng bộ đầy đủ lên DagsHub MLflow (`BPM25_toan_*` và `BPM25_tri_*`). Riêng các tệp trọng số `.pt` gốc vẫn nằm trực tiếp trên 2 nhánh GitHub lịch sử (`feat/BPM25_WP03_SOTA_Alb_update` và `fix/BPM25_WP03_sota-peak-capture`) và được [`ThreeGenerationEvolutionTracker`](../../src/xai/evolution_tracker.py) đọc trực tiếp từ Git, không trộn vào DVC S3 của bản chốt Đời 3 (Vỹ) để tránh tốn dung lượng lưu trữ miễn phí và giữ `dvc.lock` luôn đồng nhất.
+- **Trường hợp duy nhất mới cần đẩy `.pt` của 2 bản cũ lên DagsHub:**
+  1. Khi nhóm dự định **xóa vĩnh viễn** 2 nhánh GitHub cũ của Toàn và Trí mà vẫn muốn lưu giữ tệp trọng số lịch sử lâu dài.
+  2. Hoặc khi ứng dụng demo / môi trường suy luận tách rời **không có quyền hoặc không clone Git repo** cần tải trực tiếp file `.pt` đời cũ qua MLflow Artifacts.
+  - Nếu rơi vào một trong 2 trường hợp trên, chỉ cần bật thêm tùy chọn `log_checkpoint_artifact = True` (`--upload-weights`) khi chạy `ExperimentSyncer` cho `run_owner="toan"` hoặc `"tri"` (lưu ý `PatchTST`/`Informer` Đời 1 của Toàn dùng mã nguồn kiến trúc cũ trước refactor).
+
