@@ -430,9 +430,13 @@ def sample_windows_from_csv(
         Tensor dữ liệu kích thước [num_samples, lookback, len(feature_cols)].
     """
     from src.data_pipeline.dataset import make_sliding_windows
+    from src.xai.error_analysis import CleanDatasetBuilder
 
     df = pd.read_csv(csv_path)
     if scaler is not None:
+        df = CleanDatasetBuilder.resolve_unscaled_dataframe_if_needed(
+            df=df, csv_path=csv_path, feature_cols=feature_cols, scaler=scaler
+        )
         df = _transform_features_with_scaler(df, feature_cols, scaler)
 
     X, _ = make_sliding_windows(

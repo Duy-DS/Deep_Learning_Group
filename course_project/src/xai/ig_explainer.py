@@ -420,9 +420,13 @@ def extract_spikes_and_normal_windows(
     chuẩn hóa Z-score bằng `scaler` (nếu cung cấp) để khớp với phân phối huấn luyện.
     """
     from src.data_pipeline.dataset import make_sliding_windows
+    from src.xai.error_analysis import CleanDatasetBuilder
 
     df = pd.read_csv(csv_path)
     if scaler is not None:
+        df = CleanDatasetBuilder.resolve_unscaled_dataframe_if_needed(
+            df=df, csv_path=csv_path, feature_cols=feature_cols, scaler=scaler
+        )
         df_work = _transform_features_with_scaler(df, feature_cols, scaler)
         raw_target_col = "__raw_target_pm25__"
         df_work[raw_target_col] = df[target_col].to_numpy(dtype=np.float32)
