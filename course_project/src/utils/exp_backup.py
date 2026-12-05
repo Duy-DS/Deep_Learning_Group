@@ -81,7 +81,8 @@ class MLflowRunLogger:
         self.experiment_name = experiment_name or os.environ.get(
             "MLFLOW_EXPERIMENT_NAME", "DL-PM25-BJ"
         )
-        self.tracking_uri = tracking_uri or os.environ.get("MLFLOW_TRACKING_URI", "mlruns")
+        default_uri = (Path(__file__).resolve().parents[2] / "mlruns").as_uri()
+        self.tracking_uri = tracking_uri or os.environ.get("MLFLOW_TRACKING_URI", default_uri)
         self._mlflow: Any = None
         try:
             import mlflow  # type: ignore
@@ -170,6 +171,11 @@ class MLflowLogExporter:
         "metrics.test_rmse",
         "metrics.train_dev_mse",
         "metrics.train_mse",
+        "metrics.pre_test_mse",
+        "metrics.pre_test_mae",
+        "metrics.delta_test_mse",
+        "metrics.spike_mae_ugm3",
+        "metrics.peak_capture_ratio",
         "tags.horizon",
         "tags.mlflow.source.name",
         "tags.model",
@@ -229,6 +235,7 @@ class MLflowLogExporter:
     def _resolve_mlruns_dir(self, mlruns_dir: Optional[str | Path]) -> Path:
         """Tự động dò tìm thư mục `mlruns` hoặc `mlflow.db` có dữ liệu thực tế."""
         load_env_file()
+        project_root = Path(__file__).resolve().parents[2]
         candidates: List[Path] = []
         if mlruns_dir is not None:
             candidates.append(self._normalize_tracking_uri(str(mlruns_dir)))
@@ -241,8 +248,9 @@ class MLflowLogExporter:
 
         candidates.extend(
             [
-                Path("mlruns"),
-                Path("course_project/mlruns"),
+                project_root / "mlruns",
+                Path.cwd() / "mlruns",
+                Path.cwd() / "course_project" / "mlruns",
                 Path("/kaggle/working/course_project/mlruns"),
                 Path("/kaggle/working/mlruns"),
             ]
@@ -250,7 +258,47 @@ class MLflowLogExporter:
         for cand in candidates:
             if self._has_mlflow_runs(cand):
                 return cand
-        return candidates[0] if candidates else Path("mlruns")
+        return candidates[0] if candidates else project_root / "mlruns"
+
+    def _collect_from_remote(self) -> pd.DataFrame:
+        """Đọc các run từ remote MLflow đã cấu hình sẵn; lỗi remote được bỏ qua an toàn."""
+        tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+        if not tracking_uri.startswith(("https://", "http://")):
+            return pd.DataFrame(columns=self.BASE_COLUMNS)
+        try:
+            from mlflow.tracking import MlflowClient
+
+            client = MlflowClient(tracking_uri=tracking_uri)
+            experiments = client.search_experiments()
+            experiment_ids = [experiment.experiment_id for experiment in experiments]
+            if not experiment_ids:
+                return pd.DataFrame(columns=self.BASE_COLUMNS)
+            remote_runs = client.search_runs(experiment_ids=experiment_ids)
+        except Exception as exc:
+            print(f"[WARN] Không đọc được MLflow remote ({type(exc).__name__}): {exc}")
+            return pd.DataFrame(columns=self.BASE_COLUMNS)
+
+        rows: List[Dict[str, Any]] = []
+        for run in remote_runs:
+            info = run.info
+            data = run.data
+            tags = dict(data.tags or {})
+            params = dict(data.params or {})
+            metrics = dict(data.metrics or {})
+            rows.append(
+                {
+                    "Start Time": self._format_timestamp_ms(info.start_time),
+                    "Duration": self._format_duration(info.start_time, info.end_time),
+                    "Run ID": str(info.run_id),
+                    "Name": str(info.run_name or tags.get("mlflow.runName", "")),
+                    "Source Name": str(tags.get("mlflow.source.name", "")),
+                    "Status": str(info.status),
+                    **{f"params.{key}": value for key, value in params.items()},
+                    **{f"metrics.{key}": value for key, value in metrics.items()},
+                    **{f"tags.{key}": value for key, value in tags.items()},
+                }
+            )
+        return pd.DataFrame(rows)
 
     @staticmethod
     def _csv_row_value(record: pd.Series, *names: str, default: Any = "") -> Any:
@@ -260,10 +308,22 @@ class MLflowLogExporter:
                 return record[name]
         return default
 
+    @staticmethod
+    def _csv_metric_float(value: Any) -> Any:
+        """Chuyển metric CSV dạng số hoặc `mean ± std` thành trị trung bình số."""
+        try:
+            text = str(value).strip()
+            if "±" in text:
+                text = text.split("±", 1)[0].strip()
+            return float(text)
+        except (TypeError, ValueError):
+            return ""
+
     def _collect_from_csv_reports(self) -> pd.DataFrame:
         """Tái tạo run từ CSV thực nghiệm khi file-store MLflow không có run."""
         rows: List[Dict[str, Any]] = []
-        roots = [Path("outputs/logs"), Path("outputs/ablation"), Path("outputs/reports")]
+        project_root = Path(__file__).resolve().parents[2]
+        roots = [project_root / "outputs" / name for name in ("logs", "ablation", "reports")]
         patterns = (
             "global_pretrain_runs_*.csv",
             "before_vs_after_by_station_*.csv",
@@ -282,46 +342,90 @@ class MLflowLogExporter:
                         horizon = self._csv_row_value(record, "horizon")
                         seed = self._csv_row_value(record, "seed", default=42)
                         station = self._csv_row_value(record, "station", default="ALL_12_STATIONS")
+                        file_name = csv_path.name.lower()
+                        if file_name.startswith("ablation1_"):
+                            configs = [
+                                (model, "multivariate", "multivariate_mse", "multivariate_mae"),
+                                (model, "univariate", "univariate_mse", "univariate_mae"),
+                            ]
+                        elif file_name.startswith("ablation2_"):
+                            configs = [(model, "multivariate", "mse_mean_std", "mae_mean_std")]
+                        elif file_name.startswith("ablation3_"):
+                            configs = [
+                                ("informer", "multivariate", "probsparse_mse", "probsparse_mae"),
+                                ("informer_full", "multivariate", "full_attn_mse", "full_attn_mae"),
+                            ]
+                        elif "before_vs_after_by_station_" in file_name:
+                            configs = [(model, str(self._csv_row_value(record, "mode", default="multivariate")), "after_mse", "after_mae")]
+                        else:
+                            configs = [(model, str(self._csv_row_value(record, "mode", default="multivariate")), "test_mse", "test_mae")]
                         stage = (
                             "pretrain" if "global_pretrain_runs_" in csv_path.name
                             else "finetune" if "before_vs_after_by_station_" in csv_path.name
                             else "ablation"
                         )
-                        mode = self._csv_row_value(record, "mode", default="multivariate")
-                        metrics = {
-                            "metrics.best_val_score": self._csv_row_value(
-                                record, "best_val_score", "best_dev_loss", "after_dev_mse", "dev_mse"
-                            ),
-                            "metrics.dev_mse": self._csv_row_value(record, "dev_mse", "after_dev_mse"),
-                            "metrics.test_mae": self._csv_row_value(record, "test_mae", "after_test_mae"),
-                            "metrics.test_mse": self._csv_row_value(record, "test_mse", "after_test_mse"),
-                            "metrics.test_rmse": self._csv_row_value(record, "test_rmse", "after_test_rmse"),
-                            "metrics.train_dev_mse": self._csv_row_value(record, "train_dev_mse", "after_train_dev_mse"),
-                            "metrics.train_mse": self._csv_row_value(record, "train_mse", "after_train_mse"),
-                        }
-                        run_name = f"{stage}_{model}_{station}_H{horizon}_seed{seed}"
-                        run_id = f"csv-{csv_path.stem}-{index}"
-                        rows.append({
-                            "Start Time": timestamp,
-                            "Duration": "",
-                            "Run ID": run_id,
-                            "Name": run_name,
-                            "Source Name": csv_path.name,
-                            "Status": "FINISHED",
-                            "params.horizon": horizon,
-                            "params.in_features": self._csv_row_value(record, "in_features"),
-                            "params.mode": mode,
-                            "params.model": model,
-                            "params.seed": seed,
-                            "params.stage": stage,
-                            "params.station": station,
-                            **metrics,
-                            "tags.horizon": str(horizon),
-                            "tags.mlflow.source.name": csv_path.name,
-                            "tags.model": str(model),
-                            "tags.recovery_source": str(csv_path),
-                            "tags.seed": str(seed),
-                        })
+                        for row_model, mode, mse_column, mae_column in configs:
+                            model = row_model or model
+                            test_mse = self._csv_metric_float(self._csv_row_value(record, mse_column))
+                            test_mae = self._csv_metric_float(self._csv_row_value(record, mae_column))
+                            test_rmse = self._csv_metric_float(
+                                self._csv_row_value(
+                                    record,
+                                    "multivariate_rmse" if mode == "multivariate" and file_name.startswith("ablation1_")
+                                    else "univariate_rmse" if file_name.startswith("ablation1_")
+                                    else "probsparse_rmse" if file_name.startswith("ablation3_") and model == "informer"
+                                    else "full_attn_rmse" if file_name.startswith("ablation3_")
+                                    else "rmse_mean" if file_name.startswith("ablation2_")
+                                    else "ft_test_rmse", "after_test_rmse", "after_rmse"
+                                )
+                            )
+                            if not test_rmse and isinstance(test_mse, float):
+                                test_rmse = test_mse**0.5
+                            pre_test_mse = self._csv_metric_float(
+                                self._csv_row_value(record, "pre_test_mse", "before_test_mse", "before_mse")
+                            )
+                            pre_test_mae = self._csv_metric_float(
+                                self._csv_row_value(record, "pre_test_mae", "before_test_mae", "before_mae")
+                            )
+                            before_value = self._csv_metric_float(self._csv_row_value(record, "before_mse"))
+                            delta_test_mse = test_mse - before_value if isinstance(test_mse, float) and isinstance(before_value, float) else ""
+                            dev_mse = self._csv_metric_float(
+                                self._csv_row_value(record, "dev_mse", "after_dev_mse", "best_dev_loss")
+                            )
+                            run_name = f"{stage}_{model}_{station}_{mode}_H{horizon}_seed{seed}"
+                            rows.append({
+                                "Start Time": timestamp,
+                                "Duration": "",
+                                "Run ID": f"csv-{csv_path.stem}-{index}-{mode}-{model}",
+                                "Name": run_name,
+                                "Source Name": csv_path.name,
+                                "Status": "FINISHED",
+                                "params.horizon": horizon,
+                                "params.in_features": self._csv_row_value(record, "in_features"),
+                                "params.mode": mode,
+                                "params.model": model,
+                                "params.seed": seed,
+                                "params.stage": stage,
+                                "params.station": station,
+                                "params.ablation_comparison": stage if stage == "ablation" else "",
+                                "metrics.best_val_score": self._csv_metric_float(self._csv_row_value(record, "best_val_score", "best_dev_loss", "after_dev_mse", "dev_mse")),
+                                "metrics.dev_mse": dev_mse,
+                                "metrics.test_mae": test_mae,
+                                "metrics.test_mse": test_mse,
+                                "metrics.test_rmse": test_rmse,
+                                "metrics.pre_test_mse": pre_test_mse,
+                                "metrics.pre_test_mae": pre_test_mae,
+                                "metrics.delta_test_mse": delta_test_mse,
+                                "metrics.train_dev_mse": self._csv_metric_float(self._csv_row_value(record, "train_dev_mse", "after_train_dev_mse")),
+                                "metrics.train_mse": self._csv_metric_float(self._csv_row_value(record, "train_mse", "after_train_mse")),
+                                "metrics.spike_mae_ugm3": self._csv_metric_float(self._csv_row_value(record, "test_spike_mae_ugm3", "spike_mae_ugm3_mean", "after_spike_mae_ugm3")),
+                                "metrics.peak_capture_ratio": self._csv_metric_float(self._csv_row_value(record, "test_peak_capture_ratio", "peak_capture_ratio_mean", "after_peak_capture_ratio")),
+                                "tags.horizon": str(horizon),
+                                "tags.mlflow.source.name": csv_path.name,
+                                "tags.model": str(model),
+                                "tags.recovery_source": str(csv_path),
+                                "tags.seed": str(seed),
+                            })
         return pd.DataFrame(rows, columns=self.BASE_COLUMNS + self.RECOVERY_COLUMNS)
 
     @staticmethod
@@ -450,21 +554,18 @@ class MLflowLogExporter:
             pd.DataFrame: Bảng dữ liệu gồm `Start Time`, `Duration`, `Run ID`, `Name`,
             `Source Name`, `Status`, `params.*`, `metrics.*`, `tags.*`.
         """
-        if not self.mlruns_dir.exists():
-            return self._collect_from_csv_reports()
+        local_frame = pd.DataFrame(columns=self.BASE_COLUMNS)
         if self.mlruns_dir.is_file() and self.mlruns_dir.suffix == ".db":
-            frame = self._collect_from_sqlite(self.mlruns_dir)
-            return frame if not frame.empty else self._collect_from_csv_reports()
-        if (self.mlruns_dir / "mlflow.db").exists() and not list(self.mlruns_dir.glob("*/*/meta.yaml")):
-            frame = self._collect_from_sqlite(self.mlruns_dir / "mlflow.db")
-            return frame if not frame.empty else self._collect_from_csv_reports()
+            local_frame = self._collect_from_sqlite(self.mlruns_dir)
+        elif (self.mlruns_dir / "mlflow.db").exists() and not list(self.mlruns_dir.glob("*/*/meta.yaml")):
+            local_frame = self._collect_from_sqlite(self.mlruns_dir / "mlflow.db")
 
         rows: List[Dict[str, Any]] = []
         param_cols: set[str] = set()
         metric_cols: set[str] = set()
         tag_cols: set[str] = set()
 
-        for meta_path in sorted(self.mlruns_dir.glob("*/*/meta.yaml")):
+        for meta_path in sorted(self.mlruns_dir.glob("*/*/meta.yaml")) if self.mlruns_dir.is_dir() else []:
             run_dir = meta_path.parent
             if run_dir.name.startswith(".") or run_dir.parent.name.startswith("."):
                 continue
@@ -511,13 +612,25 @@ class MLflowLogExporter:
             + sorted(metric_cols)
             + sorted(tag_cols)
         )
-        if not rows:
-            return self._collect_from_csv_reports()
-        df = pd.DataFrame(rows)
-        for col in ordered_cols:
-            if col not in df.columns:
-                df[col] = ""
-        return df[ordered_cols]
+        if rows:
+            local_frame = pd.DataFrame(rows)
+            for col in ordered_cols:
+                if col not in local_frame.columns:
+                    local_frame[col] = ""
+            local_frame = local_frame[ordered_cols]
+
+        remote_frame = self._collect_from_remote()
+        report_frame = self._collect_from_csv_reports()
+        frames = [frame for frame in (local_frame, remote_frame, report_frame) if not frame.empty]
+        if not frames:
+            return pd.DataFrame(columns=self.BASE_COLUMNS + self.RECOVERY_COLUMNS)
+        combined = pd.concat(frames, ignore_index=True, sort=False)
+        if "Run ID" in combined.columns:
+            combined = combined.drop_duplicates(subset=["Run ID"], keep="first")
+        for column in self.BASE_COLUMNS + self.RECOVERY_COLUMNS:
+            if column not in combined.columns:
+                combined[column] = ""
+        return combined[self.BASE_COLUMNS + [column for column in combined.columns if column not in self.BASE_COLUMNS]]
 
     def export_csv(self, csv_path: str | Path = "outputs/mlflow_runs_export.csv") -> Path:
         """
@@ -554,7 +667,6 @@ class ExperimentBackupManager:
         mlruns_dir: Optional[str | Path] = None,
         output_dir: str | Path = "outputs",
         backup_dir: str | Path = "backups",
-        gdrive_folder_id: Optional[str] = None,
     ) -> None:
         """
         Khởi tạo trình quản lý sao lưu thực nghiệm.
@@ -564,7 +676,6 @@ class ExperimentBackupManager:
             mlruns_dir (Optional[str | Path]): Thư mục lưu trữ MLflow runs (None = tự động dò).
             output_dir (str | Path): Thư mục đầu ra thực nghiệm (`outputs/`).
             backup_dir (str | Path): Thư mục chứa gói nén `.zip` đầu ra.
-            gdrive_folder_id (Optional[str]): Folder ID Google Drive đích (mặc định đọc từ `.env`).
         """
         self.project_root = Path(project_root).resolve()
         self.mlruns_dir = (
@@ -574,7 +685,6 @@ class ExperimentBackupManager:
         )
         self.output_dir = self._resolve_path(output_dir)
         self.backup_dir = self._resolve_path(backup_dir)
-        self.gdrive_folder_id = gdrive_folder_id or ""
 
     def _resolve_path(self, target: str | Path) -> Path:
         """Chuẩn hóa đường dẫn tương đối dựa trên `project_root`."""
@@ -641,27 +751,14 @@ class ExperimentBackupManager:
         print(f"[BACKUP] Đã đóng gói {packed_files} tệp tại: {zip_path}")
         return zip_path
 
-    def upload_to_gdrive(self, file_paths: List[Path]) -> List[str]:
-        """
-        Tương thích ngược với API cũ nhưng luôn vô hiệu hóa upload Google Drive.
-
-        Tham số:
-            file_paths (List[Path]): Tham số cũ, không được sử dụng.
-
-        Trả về:
-            List[str]: Danh sách rỗng; không có kết nối mạng hoặc xác thực nào được gọi.
-        """
-        del file_paths
-        print("[SKIP] Kết nối Google Drive đang tạm tắt; chỉ lưu gói sao lưu .zip cục bộ.")
-        return []
-
-
 def parse_args() -> argparse.Namespace:
     """Phân tích tham số dòng lệnh cho tác vụ xuất log MLflow và đóng gói sao lưu."""
     parser = argparse.ArgumentParser(
         description="Xuất mlflow_runs_export.csv và đóng gói backup thực nghiệm DL-PM25-BJ."
     )
-    parser.add_argument("--project-root", type=Path, default=Path("."))
+    parser.add_argument(
+        "--project-root", type=Path, default=Path(__file__).resolve().parents[2]
+    )
     parser.add_argument(
         "--mlruns-dir",
         type=Path,
@@ -670,12 +767,6 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--output-dir", type=Path, default=Path("outputs"))
     parser.add_argument("--backup-dir", type=Path, default=Path("backups"))
-    parser.add_argument(
-        "--gdrive-folder-id",
-        type=str,
-        default=None,
-        help="Tham số tương thích ngược; không kết nối Google Drive.",
-    )
     parser.add_argument(
         "--include-checkpoints",
         action="store_true",
@@ -692,25 +783,16 @@ def parse_args() -> argparse.Namespace:
         default="dl_pm25_bj_backup",
         help="Tiền tố tên tệp zip backup (ví dụ: dl_pm25_bj_SMOKE_TEST).",
     )
-    parser.add_argument(
-        "--upload-gdrive",
-        action="store_true",
-        help="Tham số tương thích ngược; yêu cầu upload sẽ bị bỏ qua an toàn.",
-    )
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    if args.upload_gdrive:
-        print("[SKIP] Kết nối Google Drive đang tạm tắt; chỉ lưu gói sao lưu .zip cục bộ.")
-        raise SystemExit(0)
     manager = ExperimentBackupManager(
         project_root=args.project_root,
         mlruns_dir=args.mlruns_dir,
         output_dir=args.output_dir,
         backup_dir=args.backup_dir,
-        gdrive_folder_id=args.gdrive_folder_id,
     )
     zip_out = manager.create_backup_archive(
         include_checkpoints=args.include_checkpoints,

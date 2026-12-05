@@ -15,7 +15,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
 import torch
 import torch.nn as nn
 import yaml
@@ -186,20 +185,21 @@ class IGExplainer:
 
         fig, ax = plt.subplots(figsize=(12, 7), dpi=150)
         vmax = np.percentile(np.abs(selected_attr), 98)
-        sns.heatmap(
+        image = ax.imshow(
             selected_attr,
             cmap="RdBu_r",
-            center=0,
+            aspect="auto",
             vmax=vmax,
             vmin=-vmax,
-            yticklabels=selected_names,
-            xticklabels=12,
-            cbar_kws={"label": "Attribution Score (Đỏ: Thúc đẩy PM2.5 / Xanh: Kìm hãm)"},
-            ax=ax,
         )
+        colorbar = fig.colorbar(image, ax=ax)
+        colorbar.set_label("Attribution Score (Đỏ: Thúc đẩy PM2.5 / Xanh: Kìm hãm)")
+        ax.set_yticks(np.arange(len(selected_names)))
+        ax.set_yticklabels(selected_names)
 
-        ax.set_xticks(np.arange(0, 96, 12))
-        ax.set_xticklabels([f"t{h}h" for h in hours[::12]], rotation=0)
+        tick_positions = np.arange(0, selected_attr.shape[1], 12)
+        ax.set_xticks(tick_positions)
+        ax.set_xticklabels([f"t{hours[position]}h" for position in tick_positions], rotation=0)
         ax.set_xlabel("Thời gian quá khứ (từ t-96 đến t-1 giờ)", fontsize=11, fontweight="bold")
         ax.set_ylabel("Đặc trưng đầu vào", fontsize=11, fontweight="bold")
         ax.set_title(title, fontsize=13, fontweight="bold", pad=12)

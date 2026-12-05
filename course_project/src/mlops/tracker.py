@@ -85,8 +85,11 @@ class DagsHubMLflowTracker:
 
         if self.config.has_remote_credentials:
             remote_uri = self.config.resolved_remote_tracking_uri
-            os.environ["MLFLOW_TRACKING_USERNAME"] = self.config.dagshub_owner.strip()
-            os.environ["MLFLOW_TRACKING_PASSWORD"] = self.config.dagshub_token.strip()
+            remote_owner = self.config.dagshub_owner.strip()
+            remote_token = self.config.dagshub_token.strip()
+            os.environ["MLFLOW_TRACKING_URI"] = remote_uri
+            os.environ["MLFLOW_TRACKING_USERNAME"] = remote_owner
+            os.environ["MLFLOW_TRACKING_PASSWORD"] = remote_token
             try:
                 return self._configure_remote_with_fallback()
             except _REMOTE_ERRORS as exc:
@@ -109,24 +112,40 @@ class DagsHubMLflowTracker:
         """Chuyển URI tracking sang SQLite cục bộ, không ghi dữ liệu bí mật vào log."""
         local_uri = self._resolve_local_tracking_uri()
         mlflow.set_tracking_uri(local_uri)
+        os.environ["MLFLOW_TRACKING_URI"] = local_uri
+        os.environ.pop("MLFLOW_TRACKING_USERNAME", None)
+        os.environ.pop("MLFLOW_TRACKING_PASSWORD", None)
         self.is_remote = False
         self.active_tracking_uri = local_uri
         self._configured = True
-        # The env override is only valid while addressing the configured remote. Remove it
-        # so later config reloads use the explicit local URI/state, restoring it on exit.
-        inherited_tracking_uri = os.environ.pop("MLFLOW_TRACKING_URI", None)
-        try:
-            mlflow.set_tracking_uri(local_uri)
-        finally:
-            if inherited_tracking_uri is not None:
-                os.environ["MLFLOW_TRACKING_URI"] = inherited_tracking_uri
         if not self._remote_failure_reported:
             _LOGGER.warning(
-                "MLflow DagsHub không sẵn sàng (%s); chuyển tracking sang local.",
-                type(cause).__name__,
+                "MLflow DagsHub không sẵn sàng (%s); chuyển tracking sang local. Chi tiết: %s",
+                self._describe_remote_error(cause),
+                str(cause),
             )
             self._remote_failure_reported = True
         return local_uri
+
+    @staticmethod
+    def _describe_remote_error(error: Exception) -> str:
+        """Phân loại lỗi remote MLflow mà không ghi thông tin bí mật vào nhật ký."""
+        status = getattr(error, "http_status_code", None)
+        response = getattr(error, "response", None)
+        if status is None and response is not None:
+            status = getattr(response, "status_code", None)
+        error_code = getattr(error, "error_code", None)
+        if status in {401, 403}:
+            return f"HTTP {status} (kiểm tra DAGSHUB_OWNER/DAGSHUB_TOKEN)"
+        if status == 404:
+            return "HTTP 404 (kiểm tra DAGSHUB_REPO)"
+        if status:
+            return f"HTTP {status}"
+        if error_code:
+            return str(error_code)
+        if isinstance(error, (ConnectionError, TimeoutError, OSError)):
+            return "lỗi mạng/kết nối"
+        return type(error).__name__
 
     def run_with_fallback(self, operation: Callable[[], _Result]) -> _Result:
         """Chạy lại thao tác trên SQLite cục bộ một lần nếu remote gặp lỗi mạng."""
@@ -174,6 +193,9 @@ class DagsHubMLflowTracker:
     def _configure_remote_with_fallback(self) -> str:
         """Kiểm tra endpoint remote để phát hiện lỗi mạng/xác thực trước khi tiếp tục."""
         remote_uri = self.config.resolved_remote_tracking_uri
+        os.environ["MLFLOW_TRACKING_URI"] = remote_uri
+        os.environ["MLFLOW_TRACKING_USERNAME"] = self.config.dagshub_owner.strip()
+        os.environ["MLFLOW_TRACKING_PASSWORD"] = self.config.dagshub_token.strip()
         mlflow.set_tracking_uri(remote_uri)
         self.is_remote = True
         self.active_tracking_uri = remote_uri

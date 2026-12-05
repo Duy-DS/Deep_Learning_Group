@@ -235,4 +235,9 @@ class MLOpsConfig(BaseModel):
         if offline_raw is not None:
             raw_mlops["offline_fallback"] = offline_raw.lower() in {"1", "true", "yes"}
 
+        for key in ("dagshub_owner", "dagshub_repo", "dagshub_token", "tracking_uri"):
+            value = raw_mlops.get(key)
+            if isinstance(value, str):
+                raw_mlops[key] = value.strip()
+
         return cls.model_validate(raw_mlops)

@@ -368,18 +368,10 @@ class MLflowRecoveryExporter:
                     run_name = f"finetune_{model}_{station}_{mode}_H{horizon}_seed{seed}"
                     dur = rec.get("finetune_time_sec", "")
                     dur_str = f"{float(dur):.1f}s" if pd.notna(dur) and dur != "" else ""
-                    before_test_mse = self._first_value(
-                        rec, "pre_test_mse", "before_test_mse", "before_mse"
-                    )
-                    after_test_mse = self._first_value(
-                        rec, "ft_test_mse", "after_test_mse", "after_mse"
-                    )
-                    before_test_mae = self._first_value(
-                        rec, "pre_test_mae", "before_test_mae", "before_mae"
-                    )
-                    after_test_mae = self._first_value(
-                        rec, "ft_test_mae", "after_test_mae", "after_mae"
-                    )
+                    before_test_mse = self._first_value(rec, "pre_test_mse", "before_test_mse", "before_mse")
+                    after_test_mse = self._first_value(rec, "ft_test_mse", "after_test_mse", "after_mse")
+                    before_test_mae = self._first_value(rec, "pre_test_mae", "before_test_mae", "before_mae")
+                    after_test_mae = self._first_value(rec, "ft_test_mae", "after_test_mae", "after_mae")
                     test_mse_value = self._as_float(after_test_mse)
                     test_rmse = self._first_value(rec, "ft_test_rmse", "after_test_rmse", "after_rmse")
                     if (not str(test_rmse).strip() or pd.isna(test_rmse)) and test_mse_value is not None:
@@ -415,6 +407,8 @@ class MLflowRecoveryExporter:
                             "metrics.pre_test_mse": before_test_mse,
                             "metrics.pre_test_mae": before_test_mae,
                             "metrics.delta_test_mse": delta_test_mse,
+                            "metrics.spike_mae_ugm3": self._first_value(rec, "after_spike_mae_ugm3"),
+                            "metrics.peak_capture_ratio": self._first_value(rec, "after_peak_capture_ratio"),
                             "metrics.best_val_score": self._first_value(rec, "after_dev_mse", "ft_dev_mse"),
                             "tags.mlflow.source.name": "fine_tune.py",
                             "tags.recovery_source": csv_p.name,
@@ -442,25 +436,20 @@ class MLflowRecoveryExporter:
                     is_ablation3 = filename.startswith("ablation3_")
                     if is_ablation1:
                         configs = [
-                            ("multivariate", "multivariate_mse", "multivariate_mae"),
-                            ("univariate", "univariate_mse", "univariate_mae"),
+                            (model, "multivariate", "multivariate_mse", "multivariate_mae", "multivariate_rmse"),
+                            (model, "univariate", "univariate_mse", "univariate_mae", "univariate_rmse"),
                         ]
                     elif is_ablation2:
-                        configs = [("multivariate", "mse_mean", "mae_mean")]
+                        configs = [(model, "multivariate", "mse_mean_std", "mae_mean_std", "rmse_mean_std")]
                     elif is_ablation3:
                         configs = [
-                            ("informer", "probsparse_mse", "probsparse_mae"),
-                            ("informer_full", "full_attn_mse", "full_attn_mae"),
+                            ("informer", "multivariate", "probsparse_mse", "probsparse_mae", "probsparse_rmse"),
+                            ("informer_full", "multivariate", "full_attn_mse", "full_attn_mae", "full_attn_rmse"),
                         ]
                     else:
                         continue
-                    for config_model, mse_column, mae_column in configs:
-                        mode = "multivariate" if is_ablation3 else (
-                            "multivariate" if is_ablation2 else config_model
-                        )
-                        row_model = config_model if is_ablation3 else model
-                        dev_lookup_model = config_model if is_ablation3 else model
-                        dev_mse = self._resolve_dev_mse(dev_lookup_model, mode, horizon)
+                    for row_model, mode, mse_column, mae_column, rmse_column in configs:
+                        dev_mse = self._resolve_dev_mse(row_model, mode, horizon)
                         comparison = (
                             "multivariate_vs_univariate" if is_ablation1
                             else "multi_horizon" if is_ablation2
@@ -470,12 +459,6 @@ class MLflowRecoveryExporter:
                         raw_mae = self._first_value(rec, mae_column)
                         test_mse = self._as_float(raw_mse)
                         test_mae = self._as_float(raw_mae)
-                        if is_ablation1:
-                            rmse_column = f"{mode}_rmse"
-                        elif is_ablation3:
-                            rmse_column = "probsparse_rmse" if row_model == "informer" else "full_attn_rmse"
-                        else:
-                            rmse_column = "rmse_mean"
                         test_rmse = self._first_value(rec, rmse_column)
                         if (not str(test_rmse).strip() or pd.isna(test_rmse)) and test_mse is not None:
                             test_rmse = test_mse**0.5
@@ -502,6 +485,8 @@ class MLflowRecoveryExporter:
                                 "metrics.test_mae": test_mae if test_mae is not None else "",
                                 "metrics.test_mse": test_mse if test_mse is not None else "",
                                 "metrics.test_rmse": test_rmse,
+                                "metrics.spike_mae_ugm3": self._first_value(rec, "spike_mae_ugm3_mean"),
+                                "metrics.peak_capture_ratio": self._first_value(rec, "peak_capture_ratio_mean"),
                                 "metrics.train_dev_mse": rec.get("train_dev_mse", ""),
                                 "metrics.train_mse": rec.get("train_mse", ""),
                                 "tags.mlflow.source.name": csv_path.name,
@@ -577,10 +562,16 @@ class MLflowRecoveryExporter:
             if exporter._has_mlflow_runs(mlruns_sub):
                 df = exporter.collect_runs()
 
-        source_kind = "mlruns/"
+        report_runs = self._recover_from_csv_reports()
         if df.empty:
-            df = self._recover_from_csv_reports()
-            source_kind = "CSV báo cáo (outputs/reports & logs)"
+            df = report_runs
+            source_kind = "CSV báo cáo (outputs/reports, ablation & logs)"
+        elif not report_runs.empty:
+            df = pd.concat([df, report_runs], ignore_index=True, sort=False)
+            df = df.drop_duplicates(subset=["Run ID"], keep="first")
+            source_kind = "mlruns/ + CSV báo cáo"
+        else:
+            source_kind = "mlruns/"
 
         required_columns = MLflowLogExporter.BASE_COLUMNS + MLflowLogExporter.RECOVERY_COLUMNS
         for column in required_columns:

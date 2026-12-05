@@ -929,6 +929,13 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = MLOpsConfig.from_yaml_and_env(config_path=args.config, env_path=args.env_file)
+    cfg.dagshub_owner = cfg.dagshub_owner.strip()
+    cfg.dagshub_repo = cfg.dagshub_repo.strip()
+    cfg.dagshub_token = cfg.dagshub_token.strip()
+    if cfg.has_remote_credentials:
+        os.environ["MLFLOW_TRACKING_URI"] = cfg.resolved_remote_tracking_uri
+        os.environ["MLFLOW_TRACKING_USERNAME"] = cfg.dagshub_owner
+        os.environ["MLFLOW_TRACKING_PASSWORD"] = cfg.dagshub_token
     if args.nested_runs:
         cfg.registry.nested_runs = True
     if args.upload_weights:
