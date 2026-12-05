@@ -1,4 +1,4 @@
-# Hướng dẫn Tải & Nạp Bộ Checkpoint Bản Chốt Đời 3 (Vỹ)
+# Hướng dẫn Tải & Nạp Bộ Checkpoint Bản Chốt Phiên Bản v3
 
 - **Mã đề tài:** `DL-PM25-BJ` (`beijing-pm25-deeplearning`)
 - **Nhánh Git chốt:** `feat/BPM25_T0304_finetune-4-strategies-benchmark`
@@ -7,7 +7,7 @@
 - **DVC S3 Remote (`dagshub`):** `s3://dvc` (`endpointurl = https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning.s3`)
 
 > [!IMPORTANT]
-> **Nguồn chuẩn duy nhất (Single Source of Truth):** Nếu thành viên khác trong nhóm, người dùng mới hoặc AI agent nào hỏi về **vị trí lưu trữ, cách tải, hoặc cách nạp checkpoint bản chốt** của dự án, hãy **lấy trực tiếp từ tài liệu này** (`course_project/docs/guides/DOWNLOAD_CHECKPOINTS_VY.md`) theo nhánh Git `feat/BPM25_T0304_finetune-4-strategies-benchmark` và DVC S3 trên DagsHub (`tranchivy2005official/beijing-pm25-deeplearning`).
+> **Nguồn chuẩn duy nhất (Single Source of Truth):** Nếu thành viên khác trong nhóm, người dùng mới hoặc AI agent nào hỏi về **vị trí lưu trữ, cách tải, hoặc cách nạp checkpoint bản chốt** của dự án, hãy **lấy trực tiếp từ tài liệu này** (`course_project/docs/guides/DOWNLOAD_CHECKPOINTS_V3.md`) theo nhánh Git `feat/BPM25_T0304_finetune-4-strategies-benchmark` và DVC S3 trên DagsHub (`tranchivy2005official/beijing-pm25-deeplearning`).
 
 ---
 
@@ -149,11 +149,11 @@ python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preproc
 
 ---
 
-## 5. Chính sách Checkpoint Bản Cũ Đời 1 (Toàn) & Đời 2 (Trí)
+## 5. Chính sách Checkpoint Bản Cũ Phiên Bản `v1` & `v2`
 
-- **Hiện trạng lưu trữ:** Toàn bộ metrics, đường cong epoch, báo cáo CSV/JSON và alias Model Registry (`candidate_toan`, `candidate_tri`) của hai thế hệ trước đã được đồng bộ đầy đủ lên DagsHub MLflow (`BPM25_toan_*` và `BPM25_tri_*`). Riêng các tệp trọng số `.pt` gốc vẫn nằm trực tiếp trên 2 nhánh GitHub lịch sử (`feat/BPM25_WP03_SOTA_Alb_update` và `fix/BPM25_WP03_sota-peak-capture`) và được [`ThreeGenerationEvolutionTracker`](../../src/xai/evolution_tracker.py) đọc trực tiếp từ Git, không trộn vào DVC S3 của bản chốt Đời 3 (Vỹ) để tránh tốn dung lượng lưu trữ miễn phí và giữ `dvc.lock` luôn đồng nhất.
+- **Hiện trạng lưu trữ:** Toàn bộ metrics, đường cong epoch, báo cáo CSV/JSON và alias Model Registry (`candidate_v1`, `candidate_v2`) của hai phiên bản trước đã được đồng bộ đầy đủ lên DagsHub MLflow (`BPM25_v1_*` và `BPM25_v2_*`). Riêng các tệp trọng số `.pt` gốc vẫn nằm trực tiếp trên 2 nhánh GitHub lịch sử (`feat/BPM25_WP03_SOTA_Alb_update` và `fix/BPM25_WP03_sota-peak-capture`) và được [`ThreeGenerationEvolutionTracker`](../../src/xai/evolution_tracker.py) đọc trực tiếp từ Git, không trộn vào DVC S3 của bản chốt phiên bản `v3` để tránh tốn dung lượng lưu trữ miễn phí và giữ `dvc.lock` luôn đồng nhất.
 - **Trường hợp duy nhất mới cần đẩy `.pt` của 2 bản cũ lên DagsHub:**
-  1. Khi nhóm dự định **xóa vĩnh viễn** 2 nhánh GitHub cũ của Toàn và Trí mà vẫn muốn lưu giữ tệp trọng số lịch sử lâu dài.
-  2. Hoặc khi ứng dụng demo / môi trường suy luận tách rời **không có quyền hoặc không clone Git repo** cần tải trực tiếp file `.pt` đời cũ qua MLflow Artifacts.
-  - Nếu rơi vào một trong 2 trường hợp trên, chỉ cần bật thêm tùy chọn `log_checkpoint_artifact = True` (`--upload-weights`) khi chạy `ExperimentSyncer` cho `run_owner="toan"` hoặc `"tri"` (lưu ý `PatchTST`/`Informer` Đời 1 của Toàn dùng mã nguồn kiến trúc cũ trước refactor).
+  1. Khi nhóm dự định **xóa vĩnh viễn** 2 nhánh GitHub cũ (`v1` và `v2`) mà vẫn muốn lưu giữ tệp trọng số lịch sử lâu dài.
+  2. Hoặc khi ứng dụng demo / môi trường suy luận tách rời **không có quyền hoặc không clone Git repo** cần tải trực tiếp file `.pt` phiên bản cũ qua MLflow Artifacts.
+  - Nếu rơi vào một trong 2 trường hợp trên, chỉ cần bật thêm tùy chọn `log_checkpoint_artifact = True` (`--upload-weights`) khi chạy `ExperimentSyncer` cho `run_owner="v1"` hoặc `"v2"` (lưu ý `PatchTST`/`Informer` phiên bản `v1` dùng mã nguồn kiến trúc cũ trước refactor).
 
