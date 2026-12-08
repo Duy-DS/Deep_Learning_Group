@@ -10,17 +10,65 @@ __pycache__/
 *.onnx
 *.ckpt
 *.h5
+*.pkl
+*.csv
+*.parquet
+*.feather
+*.log
+*.zip
 checkpoints/
 weights/
+backup/
+backups/
 
-# Môi trường ảo & Biến môi trường
+# Môi trường ảo & Biến môi trường (Bảo vệ bí mật .env, .dvc/config.local; giữ .env.example)
 venv/
 .venv/
 env/
 .env
-data/preprocess/train.csv
-# Jupyter Notebook checkpoints
+.env.*
+!.env.example
+.dvc/config.local
+.dvc/cache/
+.dvc/tmp/
+
+# Giữ khung thư mục dữ liệu bằng .gitkeep
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/preprocess/*
+!data/preprocess/.gitkeep
+data/preprocess_test/
+
+# Giữ khung thư mục đầu ra & MLflow bằng .gitkeep
+#outputs/*
+outputs/extracted_backup_*/
+!outputs/.gitkeep
+!outputs/checkpoints/
+outputs/checkpoints/*
+!outputs/checkpoints/.gitkeep
+!outputs/logs/
+outputs/logs/*
+!outputs/logs/.gitkeep
+!outputs/ablation/
+outputs/ablation/*
+!outputs/ablation/.gitkeep
+!outputs/reports/
+outputs/reports/*
+!outputs/reports/.gitkeep
+mlruns/*
+!mlruns/.gitkeep
+
+# Thư mục kiểm thử Smoke Test tạm thời (tuyệt đối không đưa lên Git)
+outputs_test/
+mlruns_test/
+backups_test/
+
+# Jupyter Notebook checkpoints & Giữ notebook Cloud GPU
 .ipynb_checkpoints/
+!notebooks/colab/*.ipynb
+!notebooks/kaggle/*.ipynb
 
 # Thư mục log tạm của trình huấn luyện (TensorBoard / WandB)
 runs/
@@ -38,23 +86,3 @@ Thumbs.db
 !docs/**/
 !docs/**/*.md
 !docs/**/.gitkeep
-=======
-__pycache__/
-*.py[cod]
-.pytest_cache/
-
-# Không commit trọng số mô hình nặng
-*.pth
-*.pt
-checkpoints/
-weights/
-
-# Môi trường ảo & logs tạm
-.venv/
-runs/
-wandb/
-
-# Cho phép Git theo dõi các báo cáo trong docs
-!docs/
-!docs/reports/*.md
-!docs/dev-logs/*.md

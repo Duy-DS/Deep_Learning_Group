@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 # Hợp đồng dữ liệu (Pydantic v2 — tuân thủ AGENTS.md)
 # ---------------------------------------------------------------------------
 
+
 class ExperimentMetricsContract(BaseModel):
     """
     Hợp đồng dữ liệu đầu ra bắt buộc cho mọi kịch bản đánh giá mô hình
@@ -29,11 +30,11 @@ class ExperimentMetricsContract(BaseModel):
     """
 
     experiment_id: str = Field(..., description="Mã thực nghiệm, ví dụ: EXP01")
-    model_name: Literal["LSTM", "DLinear", "Informer", "Informer_NoProbSparse", "PatchTST"] = Field(
-        ..., description="Tên kiến trúc mô hình"
-    )
+    model_name: Literal[
+        "LSTM", "DLinear", "Informer", "Informer_NoProbSparse", "PatchTST"
+    ] = Field(..., description="Tên kiến trúc mô hình")
     station_id: str = Field(
-        ..., description="Tên trạm quan trắc (hoặc 'ALL_36_STATIONS')"
+        ..., description="Tên trạm quan trắc (hoặc 'ALL_12_STATIONS' cho UCI PRSA)"
     )
     horizon: Literal[24, 48, 96, 192] = Field(
         ..., description="Khung dự báo tương lai (H giờ)"
@@ -41,14 +42,10 @@ class ExperimentMetricsContract(BaseModel):
     seeds: List[int] = Field(
         default=[42, 1024, 2026],
         min_length=3,
-        description="Danh sách 3 random seeds đã dùng"
+        description="Danh sách 3 random seeds đã dùng",
     )
-    mse_per_seed: List[float] = Field(
-        ..., description="MSE tương ứng với từng seed"
-    )
-    mae_per_seed: List[float] = Field(
-        ..., description="MAE tương ứng với từng seed"
-    )
+    mse_per_seed: List[float] = Field(..., description="MSE tương ứng với từng seed")
+    mae_per_seed: List[float] = Field(..., description="MAE tương ứng với từng seed")
     mse_mean: float = Field(..., ge=0.0, description="MSE trung bình qua 3 seeds")
     mse_std: float = Field(..., ge=0.0, description="Độ lệch chuẩn MSE qua 3 seeds")
     mae_mean: float = Field(..., ge=0.0, description="MAE trung bình qua 3 seeds")
@@ -64,6 +61,7 @@ class ExperimentMetricsContract(BaseModel):
 # ---------------------------------------------------------------------------
 # Lớp tính toán độ đo chính
 # ---------------------------------------------------------------------------
+
 
 class MetricsCalculator:
     """
@@ -81,7 +79,7 @@ class MetricsCalculator:
         >>> contract = calc.summarize_multi_seed(
         ...     experiment_id="EXP01",
         ...     model_name="LSTM",
-        ...     station_id="ALL_36_STATIONS",
+        ...     station_id="ALL_12_STATIONS",
         ...     horizon=24,
         ...     mse_per_seed=[0.12, 0.13, 0.11],
         ...     mae_per_seed=[0.25, 0.27, 0.24],
@@ -114,11 +112,75 @@ class MetricsCalculator:
             )
 
         diff = y_pred - y_true
-        mse = torch.mean(diff ** 2).item()
+        mse = torch.mean(diff**2).item()
         mae = torch.mean(torch.abs(diff)).item()
 
         return {"mse": mse, "mae": mae}
 
+    def compute_peak_diagnostics(
+        self,
+        y_pred_z: np.ndarray,
+        y_true_z: np.ndarray,
+        target_mean: Optional[float],
+        target_scale: Optional[float],
+        spike_threshold_ugm3: float = 150.0,
+    ) -> Dict[str, float]:
+        """
+        Tính các chỉ số bắt đỉnh sau khi đổi Z-score về đơn vị PM2.5 vật lý.
+
+        Tham số:
+            y_pred_z: Dự báo chuẩn hóa, dạng [B,H] hoặc [B,H,1].
+            y_true_z: Giá trị thật chuẩn hóa, cùng kích thước với dự báo.
+            target_mean: Trung bình PM2.5 được khớp chỉ từ tập Train.
+            target_scale: Độ lệch chuẩn PM2.5 được khớp chỉ từ tập Train.
+            spike_threshold_ugm3: Ngưỡng đỉnh theo µg/m³.
+
+        Trả về:
+            Dict[str, float]: Spike MAE, Spike RMSE, Peak Capture và Range Ratio.
+            Metric spike là NaN nếu không có điểm đỉnh hoặc thiếu scaler.
+        """
+        pred = np.asarray(y_pred_z, dtype=np.float64)
+        true = np.asarray(y_true_z, dtype=np.float64)
+        if pred.ndim == 3 and pred.shape[-1] == 1:
+            pred = pred[..., 0]
+        if true.ndim == 3 and true.shape[-1] == 1:
+            true = true[..., 0]
+        if pred.shape != true.shape or pred.ndim != 2:
+            raise ValueError("Dự báo và mục tiêu phải cùng dạng [B,H] hoặc [B,H,1].")
+        if pred.size == 0:
+            raise ValueError("Không thể tính metric đỉnh trên batch rỗng.")
+
+        true_range = true.max(axis=1) - true.min(axis=1)
+        pred_range = pred.max(axis=1) - pred.min(axis=1)
+        mean_true_range = float(np.mean(true_range))
+        diagnostics = {
+            "range_ratio": float(np.mean(pred_range) / mean_true_range)
+            if mean_true_range > 1e-8
+            else 0.0,
+            "spike_mae_ugm3": float("nan"),
+            "spike_rmse_ugm3": float("nan"),
+            "peak_capture_ratio": float("nan"),
+        }
+        if target_mean is None or target_scale is None or target_scale <= 0.0:
+            return diagnostics
+        if not np.isfinite(float(target_mean)) or not np.isfinite(float(target_scale)):
+            return diagnostics
+        pred_ugm3 = np.clip(pred * float(target_scale) + float(target_mean), 0.0, None)
+        true_ugm3 = true * float(target_scale) + float(target_mean)
+        spike_points = true_ugm3 >= float(spike_threshold_ugm3)
+        if np.any(spike_points):
+            errors = pred_ugm3[spike_points] - true_ugm3[spike_points]
+            diagnostics["spike_mae_ugm3"] = float(np.mean(np.abs(errors)))
+            diagnostics["spike_rmse_ugm3"] = float(np.sqrt(np.mean(errors**2)))
+
+        spike_windows = true_ugm3.max(axis=1) >= float(spike_threshold_ugm3)
+        if np.any(spike_windows):
+            pred_peaks = pred_ugm3.max(axis=1)[spike_windows]
+            true_peaks = true_ugm3.max(axis=1)[spike_windows]
+            diagnostics["peak_capture_ratio"] = float(
+                np.mean(pred_peaks / np.maximum(true_peaks, 1e-6))
+            )
+        return diagnostics
     def compute_numpy(
         self,
         y_pred: np.ndarray,
@@ -146,7 +208,9 @@ class MetricsCalculator:
     def summarize_multi_seed(
         self,
         experiment_id: str,
-        model_name: Literal["LSTM", "DLinear", "Informer", "Informer_NoProbSparse", "PatchTST"],
+        model_name: Literal[
+            "LSTM", "DLinear", "Informer", "Informer_NoProbSparse", "PatchTST"
+        ],
         station_id: str,
         horizon: Literal[24, 48, 96, 192],
         mse_per_seed: List[float],
@@ -176,9 +240,13 @@ class MetricsCalculator:
             seeds = [42, 1024, 2026]
 
         if len(mse_per_seed) < 3:
-            raise ValueError(f"At least 3 MSE values required, got: {len(mse_per_seed)}.")
+            raise ValueError(
+                f"At least 3 MSE values required, got: {len(mse_per_seed)}."
+            )
         if len(mae_per_seed) < 3:
-            raise ValueError(f"At least 3 MAE values required, got: {len(mae_per_seed)}.")
+            raise ValueError(
+                f"At least 3 MAE values required, got: {len(mae_per_seed)}."
+            )
 
         mse_array = np.array(mse_per_seed, dtype=np.float64)
         mae_array = np.array(mae_per_seed, dtype=np.float64)
@@ -228,6 +296,7 @@ class MetricsCalculator:
 # Smoke test nội bộ
 # ---------------------------------------------------------------------------
 
+
 def _run_smoke_test() -> None:
     """
     Kiểm tra nhanh tính đúng đắn của MetricsCalculator bằng tensor tổng hợp.
@@ -244,7 +313,9 @@ def _run_smoke_test() -> None:
     res1 = calc.compute(y_pred, y_true)
     assert abs(res1["mse"] - 1.0) < 1e-6, f"MSE error: {res1['mse']}"
     assert abs(res1["mae"] - 1.0) < 1e-6, f"MAE error: {res1['mae']}"
-    print(f"[INFO] Test 1 (MSE=1.0, MAE=1.0): MSE={res1['mse']:.6f}, MAE={res1['mae']:.6f} → PASS")
+    print(
+        f"[INFO] Test 1 (MSE=1.0, MAE=1.0): MSE={res1['mse']:.6f}, MAE={res1['mae']:.6f} → PASS"
+    )
 
     # Test 2: Tensor ngẫu nhiên với shape [8, 96, 1]
     y_true2 = torch.randn(8, 96, 1)
@@ -252,13 +323,15 @@ def _run_smoke_test() -> None:
     res2 = calc.compute(y_pred2, y_true2)
     assert abs(res2["mse"] - 0.01) < 1e-5, f"MSE error: {res2['mse']}"
     assert abs(res2["mae"] - 0.1) < 1e-5, f"MAE error: {res2['mae']}"
-    print(f"[INFO] Test 2 (diff +0.1, MSE≈0.01, MAE≈0.1): MSE={res2['mse']:.6f}, MAE={res2['mae']:.6f} → PASS")
+    print(
+        f"[INFO] Test 2 (diff +0.1, MSE≈0.01, MAE≈0.1): MSE={res2['mse']:.6f}, MAE={res2['mae']:.6f} → PASS"
+    )
 
     # Test 3: Multi-seed aggregation
     contract = calc.summarize_multi_seed(
         experiment_id="EXP_SMOKE",
         model_name="LSTM",
-        station_id="ALL_36_STATIONS",
+        station_id="ALL_12_STATIONS",
         horizon=24,
         mse_per_seed=[0.100, 0.110, 0.090],
         mae_per_seed=[0.250, 0.260, 0.240],
@@ -266,7 +339,9 @@ def _run_smoke_test() -> None:
     )
     assert abs(contract.mse_mean - 0.1) < 1e-9, f"MSE mean error: {contract.mse_mean}"
     assert abs(contract.mae_mean - 0.25) < 1e-9, f"MAE mean error: {contract.mae_mean}"
-    print(f"[INFO] Test 3 (ExperimentMetricsContract): MSE={contract.mse_mean:.4f}±{contract.mse_std:.4f}, MAE={contract.mae_mean:.4f}±{contract.mae_std:.4f} → PASS")
+    print(
+        f"[INFO] Test 3 (ExperimentMetricsContract): MSE={contract.mse_mean:.4f}±{contract.mse_std:.4f}, MAE={contract.mae_mean:.4f}±{contract.mae_std:.4f} → PASS"
+    )
 
     # Test 4: Pydantic schema validation
     contract_dict = contract.model_dump()
@@ -278,7 +353,9 @@ def _run_smoke_test() -> None:
     print(f"[INFO] Sample Markdown row: {table_row}")
     calc.print_summary(contract)
 
-    print("[SUCCESS] Toàn bộ smoke test MetricsCalculator: PASS. Sẵn sàng tích hợp vào WP02 và WP03.")
+    print(
+        "[SUCCESS] Toàn bộ smoke test MetricsCalculator: PASS. Sẵn sàng tích hợp vào WP02 và WP03."
+    )
 
 
 if __name__ == "__main__":

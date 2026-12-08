@@ -1,0 +1,29 @@
+[
+  {
+    "experiment_id": "WP03_PRETRAIN_INFORMER_FULL_MULTIVARIATE_H192",
+    "model_name": "Informer_NoProbSparse",
+    "station_id": "ALL_12_STATIONS",
+    "horizon": 192,
+    "seeds": [
+      42,
+      1024,
+      2026
+    ],
+    "mse_per_seed": [
+      1.503619,
+      1.684239,
+      1.613695
+    ],
+    "mae_per_seed": [
+      0.953265,
+      0.953982,
+      0.930295
+    ],
+    "mse_mean": 1.6005176666666667,
+    "mse_std": 0.07432418935686791,
+    "mae_mean": 0.9458473333333334,
+    "mae_std": 0.011001055292814223,
+    "checkpoint_path": "outputs/checkpoints/global/informer_full_multivariate_H192_pretrained.pt",
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=192, loss=PeakShapeLoss, val=balanced_dev) | RMSE=1.264772±0.036101"
+  }
+]
