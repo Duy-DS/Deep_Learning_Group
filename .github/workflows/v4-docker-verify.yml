@@ -1,0 +1,625 @@
+name: V4 Docker Multi-Stage & 3-Tier Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/BPM25_*"
+      - "main"
+    paths:
+      - "course_project/Dockerfile"
+      - "course_project/.dockerignore"
+      - "course_project/requirements-runtime.txt"
+      - "course_project/src/app/**"
+      - "course_project/web/**"
+      - ".github/workflows/v4-docker-verify.yml"
+
+jobs:
+  v4-docker-matrix:
+    name: Build ONNX & PyTorch Linux Images and Verify Full V4(a)-(d)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Docker version
+        run: |
+          docker --version
+          docker info --format 'ServerVersion={{.ServerVersion}} OSType={{.OSType}} Architecture={{.Architecture}}'
+
+      - name: Build Stage-2 ONNX image (torch-free)
+        run: |
+          docker build --progress=plain --build-arg ENGINE=onnx -t pm25-observatory:onnx course_project
+          docker image inspect pm25-observatory:onnx --format 'ONNX_IMAGE_SIZE_BYTES={{.Size}}'
+
+      - name: Verify V4(a) ONNX image is 100% torch-free
+        run: |
+          docker run --rm pm25-observatory:onnx python -c "
+          import importlib.util, sys, src.app.api
+          assert importlib.util.find_spec('torch') is None, 'torch unexpectedly installed in ENGINE=onnx image'
+          assert 'torch' not in sys.modules, 'torch imported in sys.modules'
+          print('[PASS] pm25-observatory:onnx verified 100% torch-free')
+          "
+
+      - name: Build Stage-2 PyTorch fallback image (CPU wheel)
+        run: |
+          docker build --progress=plain --build-arg ENGINE=pytorch -t pm25-observatory:pytorch course_project
+          docker image inspect pm25-observatory:pytorch --format 'PYTORCH_IMAGE_SIZE_BYTES={{.Size}}'
+
+      - name: Verify PyTorch image CPU wheel
+        run: |
+          docker run --rm pm25-observatory:pytorch python -c "
+          import torch, src.app.api
+          print(f'[PASS] pm25-observatory:pytorch verified torch={torch.__version__} cuda={torch.cuda.is_available()}')
+          "
+
+      - name: Setup Python 3.12 to export real V1 ONNX & V3 cache assets on Linux
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare real V1/V3 mounted assets (68 ONNX + manifest + parquet + XAI cache)
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0,<3.0.0" --quiet
+          python -m pip install --no-cache-dir -r course_project/requirements-runtime.txt "onnx>=1.16.0,<2.0.0" "onnxscript>=0.1.0,<1.0.0" "captum>=0.7.0,<1.0.0" "matplotlib>=3.8.0,<4.0.0" "seaborn>=0.13.0,<1.0.0" --quiet
+          python course_project/scripts/prepare_observatory_assets.py --course-project-dir course_project
+          ls -lh course_project/outputs/onnx/onnx_manifest.json course_project/outputs/web_cache/
+
+      - name: Run full V4(a)-(d) Docker container matrix (Tier 0 full payload, Tier 1 + negative hash/mount, Tier 2 full allowlist + missing-mask)
+        run: |
+          python - <<'PY'
+          import json
+          import shutil
+          import subprocess
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+          import pandas as pd
+
+          repo_root = Path.cwd()
+          cp = repo_root / "course_project"
+          summary = {
+              "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "docker_server": subprocess.check_output(
+                  ["docker", "info", "--format", "{{.ServerVersion}}"], text=True
+              ).strip(),
+              "onnx_image_size_bytes": int(
+                  subprocess.check_output(
+                      ["docker", "image", "inspect", "pm25-observatory:onnx", "--format", "{{.Size}}"],
+                      text=True,
+                  ).strip()
+              ),
+              "pytorch_image_size_bytes": int(
+                  subprocess.check_output(
+                      ["docker", "image", "inspect", "pm25-observatory:pytorch", "--format", "{{.Size}}"],
+                      text=True,
+                  ).strip()
+              ),
+              "onnx_torch_free_verified": True,
+              "checks": {},
+          }
+
+          def wait_health(port: int, timeout: float = 45.0) -> dict:
+              deadline = time.time() + timeout
+              last_err = None
+              while time.time() < deadline:
+                  try:
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as r:
+                          if r.status == 200:
+                              return json.loads(r.read().decode("utf-8"))
+                  except Exception as exc:
+                      last_err = exc
+                  time.sleep(0.75)
+              raise RuntimeError(f"Container on port {port} failed health wait: {last_err}")
+
+          def http_req(port: int, method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes]:
+              req = urllib.request.Request(
+                  f"http://127.0.0.1:{port}{path}",
+                  data=body,
+                  headers=headers or {},
+                  method=method,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as resp:
+                      return resp.status, resp.read()
+              except urllib.error.HTTPError as exc:
+                  return exc.code, exc.read()
+
+          def build_csv_multipart(csv_bytes: bytes, extra_fields: dict[str, str] | None = None) -> tuple[bytes, str]:
+              boundary = "----V4DockerCsvBoundary"
+              parts = []
+              for k, v in (extra_fields or {}).items():
+                  parts.append(
+                      f"--{boundary}\r\n"
+                      f'Content-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                  )
+              header = "".join(parts) + (
+                  f"--{boundary}\r\n"
+                  'Content-Disposition: form-data; name="file"; filename="dongsi_tail.csv"\r\n'
+                  "Content-Type: text/csv\r\n\r\n"
+              )
+              body = header.encode("utf-8") + csv_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+              return body, f"multipart/form-data; boundary={boundary}"
+
+          def stop_rm(name: str, dump_logs_on_err: bool = False) -> None:
+              if dump_logs_on_err:
+                  subprocess.run(["docker", "logs", "--tail", "80", name], check=False)
+              subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+          sample_csv_src = cp / "data" / "raw" / "PRSA_Data_Dongsi_20130301-20170228.csv"
+          sample_tail_bytes = pd.read_csv(sample_csv_src).tail(200).to_csv(index=False).encode("utf-8")
+
+          # =====================================================================
+          # V4(b): Tier 0 zero-mount in pm25-observatory:onnx (full spec §5 V4(b))
+          # =====================================================================
+          stop_rm("obs-v4-tier0")
+          try:
+              subprocess.run(
+                  ["docker", "run", "-d", "--name", "obs-v4-tier0", "-p", "18501:8501", "pm25-observatory:onnx"],
+                  check=True,
+              )
+              h0 = wait_health(18501)
+              assert h0["engine"] == "onnx", h0
+              assert h0["tier"] == "tier_0_zero_mount", h0
+              assert h0["manifest_verified"] is False, h0
+              assert h0["capabilities"]["live_inference"] is False, h0
+              assert h0["capabilities"]["map_replay"] is False, h0
+              assert h0["capabilities"]["xai_archived_summary"] is True, h0
+              assert h0["capabilities"]["xai_interactive_matrix"] is False, h0
+              assert h0["capabilities"]["arena_metrics"] is True, h0
+              assert h0["capabilities"]["csv_audit"] is True, h0
+
+              st_root, body_root = http_req(18501, "GET", "/")
+              assert st_root == 200 and b"<html" in body_root.lower()
+
+              st_stations, body_stations = http_req(18501, "GET", "/api/stations")
+              assert st_stations == 200
+              stations_json = json.loads(body_stations.decode("utf-8"))
+              assert len(stations_json) == 12
+              assert all(s["test_stats"] is None for s in stations_json), stations_json[0]
+
+              mp_aud0, ct_aud0 = build_csv_multipart(sample_tail_bytes)
+              st_aud0, body_aud0 = http_req(18501, "POST", "/api/csv/audit", body=mp_aud0, headers={"Content-Type": ct_aud0})
+              assert st_aud0 == 200, (st_aud0, body_aud0[:300])
+              aud0_json = json.loads(body_aud0.decode("utf-8"))
+              assert aud0_json["audit_valid"] is True
+              assert aud0_json["runtime_inference_available"] is False
+
+              st_xai, body_xai = http_req(18501, "GET", "/api/xai/summary")
+              assert st_xai == 200
+              xai_json = json.loads(body_xai.decode("utf-8"))
+              assert xai_json["interactive_matrix"] is None
+
+              st_arena, _ = http_req(18501, "GET", "/api/arena/metrics")
+              assert st_arena == 200
+
+              st_fc0, _ = http_req(
+                  18501,
+                  "POST",
+                  "/api/forecast/station",
+                  body=json.dumps({
+                      "station": "Dongsi",
+                      "origin_iso": "2016-12-15T12:00:00+08:00",
+                      "horizon": 24,
+                      "models": ["patchtst"],
+                      "variant": "pretrained",
+                  }).encode("utf-8"),
+                  headers={"Content-Type": "application/json"},
+              )
+              assert st_fc0 == 503, f"Expected 503 in Tier 0 station forecast, got {st_fc0}"
+
+              mp_fc0, ct_fc0 = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
+              st_csv0, _ = http_req(18501, "POST", "/api/forecast/csv", body=mp_fc0, headers={"Content-Type": ct_fc0})
+              assert st_csv0 == 503, f"Expected 503 in Tier 0 CSV forecast, got {st_csv0}"
+
+              summary["checks"]["v4b_tier0_zero_mount"] = {
+                  "passed": True,
+                  "tier": h0["tier"],
+                  "engine": h0["engine"],
+                  "rss_mib": h0.get("rss_mib"),
+                  "stations_status": st_stations,
+                  "stations_count": len(stations_json),
+                  "stations_all_test_stats_null": True,
+                  "csv_audit_status": st_aud0,
+                  "csv_audit_runtime_inference_available": aud0_json["runtime_inference_available"],
+                  "xai_status": st_xai,
+                  "xai_interactive_matrix_is_null": xai_json["interactive_matrix"] is None,
+                  "arena_status": st_arena,
+                  "station_forecast_status": st_fc0,
+                  "csv_forecast_status": st_csv0,
+              }
+              print("[PASS] V4(b) Tier 0 zero-mount in pm25-observatory:onnx (stations test_stats=null, csv_audit runtime_inference_available=false, xai interactive_matrix=null, forecast/*=503)")
+          except Exception:
+              stop_rm("obs-v4-tier0", dump_logs_on_err=True)
+              raise
+          finally:
+              stop_rm("obs-v4-tier0")
+
+          # =====================================================================
+          # V4(c) & V4(d): Tier 1 ONNX + Negative gates + BOTH Tier 2 PyTorch states
+          # =====================================================================
+          with tempfile.TemporaryDirectory(prefix="obs_v4_assets_") as tmp_dir_str:
+              tmp_root = Path(tmp_dir_str)
+              assets_t1 = tmp_root / "assets_t1"
+              (assets_t1 / "onnx").mkdir(parents=True)
+              (assets_t1 / "web_cache").mkdir(parents=True)
+              (assets_t1 / "scalers").mkdir(parents=True)
+              (assets_t1 / "samples").mkdir(parents=True)
+
+              for p in (cp / "outputs" / "onnx").glob("*"):
+                  if p.is_file():
+                      shutil.copy2(p, assets_t1 / "onnx" / p.name)
+              for p in (cp / "outputs" / "web_cache").glob("*"):
+                  if p.is_file():
+                      shutil.copy2(p, assets_t1 / "web_cache" / p.name)
+              shutil.copy2(cp / "data" / "preprocess" / "standard_scaler.pkl", assets_t1 / "scalers" / "standard_scaler.pkl")
+              shutil.copy2(
+                  cp / "outputs" / "checkpoints" / "global" / "scaler_12stations_multivariate.joblib",
+                  assets_t1 / "scalers" / "scaler_12stations_multivariate.joblib",
+              )
+              shutil.copy2(
+                  cp / "outputs" / "checkpoints" / "global" / "scaler_12stations_univariate.joblib",
+                  assets_t1 / "scalers" / "scaler_12stations_univariate.joblib",
+              )
+              shutil.copy2(sample_csv_src, assets_t1 / "samples" / sample_csv_src.name)
+
+              stop_rm("obs-v4-tier1")
+              try:
+                  subprocess.run(
+                      [
+                          "docker", "run", "-d", "--name", "obs-v4-tier1",
+                          "-p", "18502:8501",
+                          "-e", "OBSERVATORY_ASSETS_DIR=/assets",
+                          "-v", f"{assets_t1}:/assets:ro",
+                          "pm25-observatory:onnx",
+                      ],
+                      check=True,
+                  )
+                  h1 = wait_health(18502)
+                  assert h1["engine"] == "onnx", h1
+                  assert h1["tier"] == "tier_1_onnx_runtime", h1
+                  assert h1["manifest_verified"] is True, h1
+                  assert h1["servable_models_count"] == 68, h1
+                  assert h1["capabilities"]["live_inference"] is True, h1
+                  assert h1["capabilities"]["map_replay"] is True, h1
+                  assert h1["capabilities"]["observed_gt_kpi"] is True, h1
+                  assert h1["capabilities"]["csv_sample_available"] is True, h1
+
+                  st_fc1, body_fc1 = http_req(
+                      18502,
+                      "POST",
+                      "/api/forecast/station",
+                      body=json.dumps({
+                          "station": "Dongsi",
+                          "origin_iso": "2016-12-15T12:00:00+08:00",
+                          "horizon": 24,
+                          "models": ["patchtst", "informer"],
+                          "variant": "pretrained",
+                          "feature_mode": "multivariate",
+                      }).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  assert st_fc1 == 200, (st_fc1, body_fc1[:300])
+                  fc1 = json.loads(body_fc1.decode("utf-8"))
+                  assert fc1["observed_mask_available"] is True
+                  assert len(fc1["forecasts"]) == 2
+                  assert fc1["mae"] is not None and fc1["rmse"] is not None
+
+                  mp_t1, ct_t1 = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
+                  st_csv, body_csv = http_req(18502, "POST", "/api/forecast/csv", body=mp_t1, headers={"Content-Type": ct_t1})
+                  assert st_csv == 200, (st_csv, body_csv[:300])
+                  csv_fc = json.loads(body_csv.decode("utf-8"))
+                  assert len(csv_fc["forecasts"][0]["points"]) == 24
+
+                  summary["checks"]["v4c_tier1_onnx_mount"] = {
+                      "passed": True,
+                      "tier": h1["tier"],
+                      "rss_mib": h1.get("rss_mib"),
+                      "servable_models_count": h1["servable_models_count"],
+                      "station_forecast_status": st_fc1,
+                      "station_forecast_mae": fc1["mae"],
+                      "station_forecast_rmse": fc1["rmse"],
+                      "csv_forecast_status": st_csv,
+                  }
+                  print("[PASS] V4(c) Tier 1 ONNX container (68 models, station + CSV forecast)")
+              except Exception:
+                  stop_rm("obs-v4-tier1", dump_logs_on_err=True)
+                  raise
+              finally:
+                  stop_rm("obs-v4-tier1")
+
+              # Negative Hash Test: tamper 1 byte of dlinear ONNX inside mounted volume
+              tamper_assets = tmp_root / "assets_tamper"
+              shutil.copytree(assets_t1, tamper_assets)
+              target_onnx = tamper_assets / "onnx" / "dlinear_multivariate_H24_pretrained.onnx"
+              raw_b = bytearray(target_onnx.read_bytes())
+              raw_b[0] ^= 0xFF
+              target_onnx.write_bytes(bytes(raw_b))
+
+              stop_rm("obs-v4-tamper")
+              try:
+                  subprocess.run(
+                      [
+                          "docker", "run", "-d", "--name", "obs-v4-tamper",
+                          "-p", "18503:8501",
+                          "-e", "OBSERVATORY_ASSETS_DIR=/assets",
+                          "-v", f"{tamper_assets}:/assets:ro",
+                          "pm25-observatory:onnx",
+                      ],
+                      check=True,
+                  )
+                  h_tamper = wait_health(18503)
+                  assert h_tamper["manifest_verified"] is False, h_tamper
+                  assert h_tamper["capabilities"]["live_inference"] is False, h_tamper
+                  st_fc_t, _ = http_req(
+                      18503,
+                      "POST",
+                      "/api/forecast/station",
+                      body=json.dumps({
+                          "station": "Dongsi",
+                          "origin_iso": "2016-12-15T12:00:00+08:00",
+                          "horizon": 24,
+                          "models": ["dlinear"],
+                          "variant": "pretrained",
+                      }).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  assert st_fc_t == 503, f"Expected 503 on tampered ONNX, got {st_fc_t}"
+                  summary["checks"]["v4c_negative_tampered_hash"] = {
+                      "passed": True,
+                      "manifest_verified": h_tamper["manifest_verified"],
+                      "live_inference": h_tamper["capabilities"]["live_inference"],
+                      "forecast_status": st_fc_t,
+                  }
+                  print("[PASS] V4(c) Negative Tampered ONNX SHA-256 -> manifest_verified=False, forecast=503")
+              except Exception:
+                  stop_rm("obs-v4-tamper", dump_logs_on_err=True)
+                  raise
+              finally:
+                  stop_rm("obs-v4-tamper")
+
+              # Negative Incomplete Mount: scalers only (no onnx manifest/web_cache)
+              incomplete_assets = tmp_root / "assets_incomplete"
+              shutil.copytree(assets_t1 / "scalers", incomplete_assets / "scalers")
+              stop_rm("obs-v4-incomplete")
+              try:
+                  subprocess.run(
+                      [
+                          "docker", "run", "-d", "--name", "obs-v4-incomplete",
+                          "-p", "18505:8501",
+                          "-e", "OBSERVATORY_ASSETS_DIR=/assets",
+                          "-v", f"{incomplete_assets}:/assets:ro",
+                          "pm25-observatory:onnx",
+                      ],
+                      check=True,
+                  )
+                  h_inc = wait_health(18505)
+                  assert h_inc["tier"] == "tier_0_zero_mount", h_inc
+                  assert h_inc["manifest_verified"] is False, h_inc
+                  assert h_inc["capabilities"]["live_inference"] is False, h_inc
+                  st_inc, _ = http_req(
+                      18505,
+                      "POST",
+                      "/api/forecast/station",
+                      body=json.dumps({
+                          "station": "Dongsi",
+                          "origin_iso": "2016-12-15T12:00:00+08:00",
+                          "horizon": 24,
+                          "models": ["patchtst"],
+                          "variant": "pretrained",
+                      }).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  assert st_inc == 503, f"Expected 503 on incomplete mount, got {st_inc}"
+                  summary["checks"]["v4c_negative_incomplete_mount"] = {
+                      "passed": True,
+                      "tier": h_inc["tier"],
+                      "forecast_status": st_inc,
+                  }
+                  print("[PASS] V4(c) Negative Incomplete Mount -> graceful Tier 0 degradation & 503")
+              except Exception:
+                  stop_rm("obs-v4-incomplete", dump_logs_on_err=True)
+                  raise
+              finally:
+                  stop_rm("obs-v4-incomplete")
+
+              # Shared manifest-only directory (UNMODIFIED release onnx_manifest.json, 0 .onnx files)
+              manifest_only_dir = tmp_root / "manifest_only_onnx"
+              manifest_only_dir.mkdir(parents=True)
+              shutil.copy2(
+                  cp / "outputs" / "onnx" / "onnx_manifest.json",
+                  manifest_only_dir / "onnx_manifest.json",
+              )
+              assert list(manifest_only_dir.glob("*.onnx")) == []
+
+              # =====================================================================
+              # V4(d) State 1: Tier 2 PyTorch FULL MOUNT (unmodified 68-key release
+              # allowlist + all .pt checkpoints + real mask sources, 0 .onnx files)
+              # =====================================================================
+              stop_rm("obs-v4-tier2-full")
+              try:
+                  subprocess.run(
+                      [
+                          "docker", "run", "-d", "--name", "obs-v4-tier2-full",
+                          "-p", "18506:8501",
+                          "-v", f"{cp / 'data' / 'preprocess'}:/app/data/preprocess:ro",
+                          "-v", f"{cp / 'data' / 'raw'}:/app/data/raw:ro",
+                          "-v", f"{cp / 'outputs' / 'checkpoints'}:/app/outputs/checkpoints:ro",
+                          "-v", f"{cp / 'outputs' / 'web_cache'}:/app/outputs/web_cache:ro",
+                          "-v", f"{manifest_only_dir}:/app/outputs/onnx:ro",
+                          "pm25-observatory:pytorch",
+                      ],
+                      check=True,
+                  )
+                  h2_full = wait_health(18506)
+                  assert h2_full["engine"] == "pytorch", h2_full
+                  assert h2_full["tier"] == "tier_2_pytorch_fallback", h2_full
+                  assert h2_full["manifest_verified"] is True, h2_full
+                  assert h2_full["servable_models_count"] == 68, h2_full
+                  assert h2_full["informer_release_blocked"] is False, h2_full
+                  assert h2_full["selected_informer_adapter"] == "FixedIndexProbSparse", h2_full
+                  assert h2_full["capabilities"]["live_inference"] is True, h2_full
+                  assert h2_full["capabilities"]["map_replay"] is True, h2_full
+                  assert h2_full["capabilities"]["observed_gt_kpi"] is True, h2_full
+                  assert h2_full["capabilities"]["csv_sample_available"] is True, h2_full
+
+                  st_fc2_full, body_fc2_full = http_req(
+                      18506,
+                      "POST",
+                      "/api/forecast/station",
+                      body=json.dumps({
+                          "station": "Dongsi",
+                          "origin_iso": "2016-12-15T12:00:00+08:00",
+                          "horizon": 24,
+                          "models": ["patchtst", "informer"],
+                          "variant": "pretrained",
+                          "feature_mode": "multivariate",
+                      }).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  assert st_fc2_full == 200, (st_fc2_full, body_fc2_full[:300])
+                  fc2_full = json.loads(body_fc2_full.decode("utf-8"))
+                  assert fc2_full["engine"] == "pytorch", fc2_full
+                  assert fc2_full["observed_mask_available"] is True, fc2_full
+                  assert fc2_full["observed_gt_count"] == 24, fc2_full
+                  assert fc2_full["mae"] is not None and fc2_full["rmse"] is not None, fc2_full
+                  assert fc2_full["kpi_unavailable_reason"] is None, fc2_full
+                  assert len(fc2_full["forecasts"]) == 2
+                  # Parity sanity: PyTorch serving matches ONNX Tier 1 MAE/RMSE to 4 decimals
+                  assert abs(fc2_full["mae"] - fc1["mae"]) <= 1e-3, (fc2_full["mae"], fc1["mae"])
+                  assert abs(fc2_full["rmse"] - fc1["rmse"]) <= 1e-3, (fc2_full["rmse"], fc1["rmse"])
+
+                  mp_t2f, ct_t2f = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
+                  st_csv2f, body_csv2f = http_req(18506, "POST", "/api/forecast/csv", body=mp_t2f, headers={"Content-Type": ct_t2f})
+                  assert st_csv2f == 200, (st_csv2f, body_csv2f[:300])
+                  csv2f_json = json.loads(body_csv2f.decode("utf-8"))
+                  assert csv2f_json["engine"] == "pytorch"
+                  assert len(csv2f_json["forecasts"][0]["points"]) == 24
+
+                  summary["checks"]["v4d_tier2_pytorch_full_allowlist_mounted"] = {
+                      "passed": True,
+                      "health": {
+                          "engine": h2_full["engine"],
+                          "tier": h2_full["tier"],
+                          "manifest_verified": h2_full["manifest_verified"],
+                          "servable_models_count": h2_full["servable_models_count"],
+                          "informer_release_blocked": h2_full["informer_release_blocked"],
+                          "selected_informer_adapter": h2_full["selected_informer_adapter"],
+                          "capabilities": h2_full["capabilities"],
+                          "rss_mib": h2_full.get("rss_mib"),
+                      },
+                      "station_forecast_status": st_fc2_full,
+                      "observed_mask_available": fc2_full["observed_mask_available"],
+                      "observed_gt_count": fc2_full["observed_gt_count"],
+                      "station_forecast_mae": fc2_full["mae"],
+                      "station_forecast_rmse": fc2_full["rmse"],
+                      "csv_forecast_status": st_csv2f,
+                  }
+                  print("[PASS] V4(d) State 1: Tier 2 PyTorch FULL mount (68/68 allowlist, 0 .onnx, observed_gt_count=24, MAE/RMSE verified)")
+              except Exception:
+                  stop_rm("obs-v4-tier2-full", dump_logs_on_err=True)
+                  raise
+              finally:
+                  stop_rm("obs-v4-tier2-full")
+
+              # =====================================================================
+              # V4(d) State 2: Tier 2 PyTorch MISSING MASK (unmodified 68-key release
+              # allowlist + all .pt + test.csv, WITHOUT telemetry_test.parquet & data/raw)
+              # =====================================================================
+              t2_nomask_prep = tmp_root / "tier2_nomask_preprocess"
+              t2_nomask_prep.mkdir(parents=True)
+              df_aoti = pd.read_csv(cp / "data" / "preprocess" / "test.csv", nrows=200)
+              df_aoti = df_aoti[df_aoti["station"] == "Aotizhongxin"].iloc[:140].copy()
+              df_aoti.to_csv(t2_nomask_prep / "test.csv", index=False)
+              shutil.copy2(
+                  cp / "data" / "preprocess" / "standard_scaler.pkl",
+                  t2_nomask_prep / "standard_scaler.pkl",
+              )
+              origin_t2 = str(df_aoti["datetime"].iloc[100])
+
+              stop_rm("obs-v4-tier2-nomask")
+              try:
+                  subprocess.run(
+                      [
+                          "docker", "run", "-d", "--name", "obs-v4-tier2-nomask",
+                          "-p", "18504:8501",
+                          "-v", f"{t2_nomask_prep}:/app/data/preprocess:ro",
+                          "-v", f"{cp / 'outputs' / 'checkpoints'}:/app/outputs/checkpoints:ro",
+                          "-v", f"{manifest_only_dir}:/app/outputs/onnx:ro",
+                          "pm25-observatory:pytorch",
+                      ],
+                      check=True,
+                  )
+                  h2 = wait_health(18504)
+                  assert h2["engine"] == "pytorch", h2
+                  assert h2["tier"] == "tier_2_pytorch_fallback", h2
+                  assert h2["manifest_verified"] is True, h2
+                  assert h2["servable_models_count"] == 68, h2
+                  assert h2["capabilities"]["live_inference"] is True, h2
+                  assert h2["capabilities"]["map_replay"] is False, h2
+                  assert h2["capabilities"]["observed_gt_kpi"] is False, h2
+
+                  st_fc2, body_fc2 = http_req(
+                      18504,
+                      "POST",
+                      "/api/forecast/station",
+                      body=json.dumps({
+                          "station": "Aotizhongxin",
+                          "origin_iso": origin_t2,
+                          "horizon": 24,
+                          "models": ["dlinear"],
+                          "variant": "pretrained",
+                          "feature_mode": "multivariate",
+                      }).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  assert st_fc2 == 200, (st_fc2, body_fc2[:300])
+                  fc2 = json.loads(body_fc2.decode("utf-8"))
+                  assert fc2["observed_mask_available"] is False, fc2
+                  assert len(fc2["ground_truth"]) == 24
+                  assert all(pt["is_observed"] is None for pt in fc2["ground_truth"])
+                  assert fc2["observed_gt_count"] is None
+                  assert fc2["mae"] is None and fc2["rmse"] is None
+                  assert fc2["kpi_unavailable_reason"] == "observed_mask_source_unavailable"
+                  assert fc2["forecasts"][0]["mae"] is None and fc2["forecasts"][0]["rmse"] is None
+
+                  summary["checks"]["v4d_tier2_pytorch_missing_mask"] = {
+                      "passed": True,
+                      "engine": h2["engine"],
+                      "tier": h2["tier"],
+                      "servable_models_count": h2["servable_models_count"],
+                      "rss_mib": h2.get("rss_mib"),
+                      "observed_gt_kpi": h2["capabilities"]["observed_gt_kpi"],
+                      "map_replay": h2["capabilities"]["map_replay"],
+                      "forecast_status": st_fc2,
+                      "kpi_unavailable_reason": fc2["kpi_unavailable_reason"],
+                      "ground_truth_points": len(fc2["ground_truth"]),
+                  }
+                  print("[PASS] V4(d) State 2: Tier 2 PyTorch missing-mask (68/68 allowlist, 0 .onnx, 0 raw/parquet -> observed_mask_source_unavailable)")
+              except Exception:
+                  stop_rm("obs-v4-tier2-nomask", dump_logs_on_err=True)
+                  raise
+              finally:
+                  stop_rm("obs-v4-tier2-nomask")
+
+          out_path = Path("v4_docker_summary.json")
+          out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print("========================================================================")
+          print(json.dumps(summary, indent=2))
+          print("========================================================================")
+          PY
+
+      - name: Upload V4 Docker verification artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-docker-verification-summary
+          path: v4_docker_summary.json
+          if-no-files-found: warn

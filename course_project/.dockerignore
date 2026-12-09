@@ -1,35 +1,86 @@
-# ==============================================================================
-# Docker build context exclusions — Bảo mật & Giữ image gọn nhẹ (BPM25_T0503)
-# ==============================================================================
-# Bí mật & cấu hình cục bộ (tuyệt đối không đóng gói vào image)
+# Git & VCS
+.git
+.gitignore
+
+# Python virtual environments, secrets, caches & bytecode
+.venv
+.venv*
+venv/
+env/
 .env
 .env.*
 !.env.example
-.dvc/config.local
+__pycache__
+**/__pycache__
+*.py[cod]
+**/*.py[cod]
+*$py.class
+.pytest_cache
+**/.pytest_cache
+.mypy_cache
+**/.mypy_cache
+.ruff_cache
+**/.ruff_cache
+.ipynb_checkpoints
+**/.ipynb_checkpoints
 
-# DVC cache & dữ liệu/trọng số nặng (sẽ kéo tự động qua `dvc pull` khi container khởi động)
+# MLOps / DVC local secrets, caches & smoke-test directories
+.dvc/config.local
 .dvc/cache/
 .dvc/tmp/
-data/raw/
-data/preprocess/
-data/processed/
-outputs/checkpoints/
 mlruns/
-models/
+outputs/extracted_backup_*/
+outputs_test/
+mlruns_test/
+backups_test/
 
-# Môi trường ảo, cache Python & kiểm thử
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+# Frontend dependencies & local build outputs (rebuilt in Stage 1)
+web/node_modules
+web/dist
+web/.vite
 
-# Git, notebook nháp & tài liệu nặng không phục vụ runtime
-.git/
-.gitignore
-notebooks/
-docs/project_charter/
+# Heavy datasets, checkpoints, ONNX artifacts, web caches & logs (mounted at runtime)
+data/
+outputs/checkpoints/
+outputs/onnx/
+outputs/web_cache/
+outputs/logs/
+outputs/figures/
+outputs/eda/
+*.pt
+**/*.pt
+*.pth
+**/*.pth
+*.onnx
+**/*.onnx
+*.ckpt
+**/*.ckpt
+*.h5
+**/*.h5
+*.parquet
+**/*.parquet
 *.log
+**/*.log
+
+# Non-runtime directories & workspace docs
+notebooks/
+tests/
+deploy/
+scripts/
+docs/experiences/
+docs/dev-logs/
+docs/superpowers/
+docs/project_charter/
+docs/bug-fixes/
+docs/slide/
+docs/thesis/
+BTL02/
+runs/
+wandb/
+lightning_logs/
+
+# OS & IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
