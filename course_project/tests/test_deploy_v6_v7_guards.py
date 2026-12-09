@@ -5,8 +5,10 @@ Kiểm thử tự động đóng các phát hiện Codex P2-02, P2-03 và P2-04:
   đảm bảo mã hóa UTF-8 xác định ở cả hai đầu subprocess trên Windows mặc định (`cp1252`).
 - P2-02: Yêu cầu telemetry không rỗng (Nginx worker RSS, host MemAvailable, host SwapUsed)
   và cấu trúc báo cáo gắn `git_revision`/`run_config` trong `scripts/benchmark_runtime.py`.
-- P2-04: Quy tắc `.gitignore` bắt `*.parquet` toàn cục, `data/raw/*`, `web/dist/*`,
-  và kiểm tra chặt cả lịch sử commit (`373b1c2..HEAD`) lẫn staged index (`--cached`)
+- P2-04: Quy tắc `.gitignore` bắt `*.parquet` toàn cục, `data/raw/*`, `web/dist/*`, `*.pyc`,
+  `outputs/extracted_backup_*/`, `output_train.log`; kiểm tra sạch toàn bộ cây tracked
+  (`git ls-files -z`, loại trừ `.gitkeep`) và kiểm tra chặt cả lịch sử commit (`base_rev..HEAD`,
+  mặc định commit dọn sạch `e00bf98` hoặc biến môi trường `V7_BASE_REV`) lẫn staged index (`--cached`)
   bằng đầu ra phân tách NUL (`-z`, `--no-renames`) không bị escape bát phân trên tên tệp
   Unicode/tiếng Việt (ví dụ `course_project/data/raw/trạm.csv`), từ chối ngay khi thiếu `base_rev`.
 """
@@ -44,13 +46,18 @@ def _load_script_module(script_name: str):
 class V7GitHygieneVerifier:
     """
     Bộ kiểm định vệ sinh kho lưu trữ Git (`V7` / `P2-04`):
-    1. Xác minh `.gitignore` chặn đầy đủ các đường dẫn dữ liệu/trọng số/build cấm (gồm cả tên Unicode).
-    2. Bắt buộc đọc thành công commit gốc `base_rev` (hỗ trợ tự `git fetch` nếu clone nông trên CI;
+    1. Xác minh `.gitignore` chặn đầy đủ các đường dẫn dữ liệu/trọng số/build/cache cấm (gồm cả tên Unicode).
+    2. Quét toàn bộ cây tệp đang bị Git theo dõi (`git ls-files -z`) trong phạm vi `course_project/`
+       và `.venv` (loại trừ `.gitkeep`), bảo đảm 0 tệp vi phạm đang tồn tại trên cây tracked.
+    3. Bắt buộc đọc thành công commit gốc `base_rev` (mặc định commit dọn sạch `e00bf98` hoặc
+       biến môi trường `V7_BASE_REV`; hỗ trợ tự `git fetch` nếu clone nông trên CI;
        ném `AssertionError` ngay nếu không truy xuất được lịch sử thay vì bỏ qua âm thầm).
-    3. Quét cả dải lịch sử `base_rev..HEAD` lẫn staged index (`git diff --cached`) với `--no-renames -z`
-       (phân tách bằng byte NUL `\x00`) để phát hiện chính xác mọi tệp cấm kể cả tên tiếng Việt/Unicode
-       hoặc khoảng trắng mà không bị Git bọc ngoặc kép hay escape bát phân.
+    4. Quét cả dải lịch sử `base_rev..HEAD` lẫn staged index (`git diff --cached`) với `--no-renames -z`
+       (phân tách bằng byte NUL `\x00`) để phát hiện chính xác mọi tệp cấm (bao gồm `BTL02/`) kể cả tên
+       tiếng Việt/Unicode hoặc khoảng trắng mà không bị Git bọc ngoặc kép hay escape bát phân.
     """
+
+    DEFAULT_BASE_REV: str = "e00bf98"
 
     PROBE_PATHS: Sequence[str] = (
         "course_project/outputs/web_cache/review.parquet",
@@ -62,20 +69,31 @@ class V7GitHygieneVerifier:
         "course_project/web/node_modules/pkg/index.js",
         "course_project/model_tmp.onnx",
         "course_project/model_tmp.pt",
+        "course_project/src/__pycache__/leak.pyc",
+        "course_project/outputs/extracted_backup_2026/leak.pt",
+        "course_project/output_train.log",
     )
 
-    PROHIBITED_SUFFIXES: Sequence[str] = (".pt", ".pth", ".onnx", ".parquet")
+    PROHIBITED_SUFFIXES: Sequence[str] = (".pt", ".pth", ".onnx", ".parquet", ".pyc")
 
     PROHIBITED_PREFIXES: Sequence[str] = (
         "course_project/data/raw/",
         "course_project/data/preprocess/",
         "course_project/outputs/onnx/",
         "course_project/outputs/web_cache/",
+        "course_project/outputs/extracted_backup_",
+        "course_project/output_train.log",
         "course_project/web/dist/",
         "course_project/web/node_modules/",
         "course_project/.venv",
+        "course_project/BTL02/",
         ".venv",
         "BTL02/",
+    )
+
+    TRACKED_TREE_SCOPE_PREFIXES: Sequence[str] = (
+        "course_project/",
+        ".venv",
     )
 
     @classmethod
@@ -83,6 +101,7 @@ class V7GitHygieneVerifier:
         """
         Kiểm tra một đường dẫn tương đối Git (đã tách theo NUL `-z`, không ngoặc kép)
         có thuộc danh mục tệp cấm của V7 hay không (so khớp không phân biệt hoa thường).
+        Các tệp giữ khung thư mục `.gitkeep` bên trong `course_project/` được cho phép.
         """
         if not rel_path:
             return False
@@ -92,6 +111,8 @@ class V7GitHygieneVerifier:
         if not norm:
             return False
         norm_lower = norm.lower()
+        if norm_lower.startswith("course_project/") and norm_lower.endswith("/.gitkeep"):
+            return False
         if norm_lower.endswith(tuple(s.lower() for s in cls.PROHIBITED_SUFFIXES)):
             return True
         return any(
@@ -178,10 +199,67 @@ class V7GitHygieneVerifier:
         )
 
     @classmethod
+    def verify_tracked_tree_clean(
+        cls,
+        repo_root: Path,
+        run_git_fn: Optional[
+            Callable[[Path, Sequence[str]], subprocess.CompletedProcess[str]]
+        ] = None,
+        scope_prefixes: Optional[Sequence[str]] = None,
+    ) -> None:
+        """
+        Quét toàn bộ cây tệp đang bị Git theo dõi bằng `git ls-files -z` và khẳng định
+        không còn tệp vi phạm V7 nào trong phạm vi kiểm toán (`course_project/` và `.venv`),
+        loại trừ các tệp giữ khung thư mục `.gitkeep`.
+
+        Lưu ý: Các thư mục bài tập khác cùng monorepo như `BTL02/` hoặc `Tuan02/` đã tồn tại
+        sẵn ở gốc `group/main` nên không bị báo giả tại bước quét cây hiện tại, trong khi
+        `verify_no_prohibited_additions` vẫn chặn nghiêm ngặt mọi hành vi thêm mới vào `BTL02/`.
+        """
+        runner = run_git_fn or cls._run_git
+        ls_proc = runner(repo_root, ["ls-files", "-z"])
+        assert ls_proc.returncode == 0, (
+            f"git ls-files thất bại (rc={ls_proc.returncode}): "
+            f"{ls_proc.stderr.strip()}"
+        )
+        tracked_paths = cls._parse_nul_delimited_paths(ls_proc.stdout)
+        effective_scopes = tuple(
+            s.lower()
+            for s in (
+                cls.TRACKED_TREE_SCOPE_PREFIXES
+                if scope_prefixes is None
+                else scope_prefixes
+            )
+        )
+
+        prohibited: List[str] = []
+        for raw_path in tracked_paths:
+            norm = raw_path.replace("\\", "/")
+            while norm.startswith("./"):
+                norm = norm[2:]
+            if not norm:
+                continue
+            norm_lower = norm.lower()
+            if norm_lower == ".gitkeep" or norm_lower.endswith("/.gitkeep"):
+                continue
+            if effective_scopes and not any(
+                norm_lower.startswith(prefix) for prefix in effective_scopes
+            ):
+                continue
+            if cls.is_prohibited_path(norm):
+                prohibited.append(norm)
+
+        prohibited_sorted = sorted(set(prohibited))
+        assert prohibited_sorted == [], (
+            f"Phát hiện tệp cấm đang tồn tại trong cây tracked (git ls-files): "
+            f"{prohibited_sorted}"
+        )
+
+    @classmethod
     def verify_no_prohibited_additions(
         cls,
         repo_root: Path,
-        base_rev: str = "373b1c2",
+        base_rev: Optional[str] = None,
         run_git_fn: Optional[
             Callable[[Path, Sequence[str]], subprocess.CompletedProcess[str]]
         ] = None,
@@ -189,9 +267,15 @@ class V7GitHygieneVerifier:
         """
         Kiểm tra nghiêm ngặt cả dải lịch sử `base_rev..HEAD` lẫn staged index (`--cached`)
         bằng `--no-renames -z`, tuyệt đối không bỏ qua khi lệnh `git` trả mã lỗi khác 0.
+        Khi `base_rev` là `None`, tự lấy `os.environ.get("V7_BASE_REV")` hoặc `DEFAULT_BASE_REV`.
         """
+        resolved_base_rev = (
+            base_rev
+            if base_rev is not None
+            else (os.environ.get("V7_BASE_REV") or cls.DEFAULT_BASE_REV)
+        )
         runner = run_git_fn or cls._run_git
-        cls.ensure_base_commit_available(repo_root, base_rev, run_git_fn=runner)
+        cls.ensure_base_commit_available(repo_root, resolved_base_rev, run_git_fn=runner)
 
         log_proc = runner(
             repo_root,
@@ -202,11 +286,11 @@ class V7GitHygieneVerifier:
                 "--format=",
                 "--diff-filter=A",
                 "--name-only",
-                f"{base_rev}..HEAD",
+                f"{resolved_base_rev}..HEAD",
             ],
         )
         assert log_proc.returncode == 0, (
-            f"git log thất bại trên dải {base_rev}..HEAD (rc={log_proc.returncode}): "
+            f"git log thất bại trên dải {resolved_base_rev}..HEAD (rc={log_proc.returncode}): "
             f"{log_proc.stderr.strip()}"
         )
 
@@ -478,12 +562,107 @@ def test_p2_02_v6_benchmark_fails_when_worker_rss_or_host_swap_missing() -> None
 def test_p2_04_v7_gitignore_and_no_force_added_prohibited_files() -> None:
     """
     Kiểm tra quy tắc V7 trên kho lưu trữ thật:
-    1. `git check-ignore --no-index -z --stdin` chặn đủ cả 9 đường dẫn kiểm toán (ASCII + tiếng Việt).
-    2. Lịch sử thêm tệp (`--no-renames -z --diff-filter=A`) trên `373b1c2..HEAD` và staged index
-       (`--cached`) đọc thành công và không chứa bất kỳ tệp cấm nào.
+    1. `git check-ignore --no-index -z --stdin` chặn đủ toàn bộ 12 đường dẫn kiểm toán
+       (ASCII + tiếng Việt + `.pyc` + `extracted_backup_*` + `output_train.log`).
+    2. Toàn bộ cây đang theo dõi (`git ls-files -z`) trong `course_project/` và `.venv`
+       sạch tuyệt đối (loại trừ `.gitkeep`).
+    3. Lịch sử thêm tệp (`--no-renames -z --diff-filter=A`) trên `base_rev..HEAD`
+       (mặc định `e00bf98`, hỗ trợ ghi đè qua `V7_BASE_REV`) và staged index (`--cached`)
+       đọc thành công và không chứa bất kỳ tệp cấm nào (kể cả `BTL02/`).
     """
+    base_rev = os.environ.get("V7_BASE_REV") or V7GitHygieneVerifier.DEFAULT_BASE_REV
     V7GitHygieneVerifier.verify_gitignore_probes(REPO_ROOT)
-    V7GitHygieneVerifier.verify_no_prohibited_additions(REPO_ROOT, base_rev="373b1c2")
+    V7GitHygieneVerifier.verify_tracked_tree_clean(REPO_ROOT)
+    V7GitHygieneVerifier.verify_no_prohibited_additions(REPO_ROOT, base_rev=base_rev)
+
+
+def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
+    tmp_path: Path,
+) -> None:
+    """
+    Kiểm thử cô lập `verify_tracked_tree_clean` trên kho Git tạm (`tmp_path`):
+    1. Chấp nhận `.gitkeep` trong `course_project/data/preprocess/`, `course_project/outputs/checkpoints/`
+       và không báo giả các thư mục bài tập khác ở gốc monorepo (`BTL02/`, `Tuan02/`).
+    2. Phát hiện và FAIL ngay nếu cây tracked chứa `.pyc`, `outputs/extracted_backup_*`,
+       `output_train.log`, `data/raw/trạm.csv`, hoặc `.venv/`.
+    3. Phát hiện và FAIL ngay nếu `git ls-files` trả mã lỗi khác 0.
+    4. `verify_no_prohibited_additions` vẫn chặn tuyệt đối mọi hành vi thêm mới vào `BTL02/`.
+    """
+    tmp_repo = tmp_path / "tracked_tree_repo"
+    (tmp_repo / "course_project" / "data" / "preprocess").mkdir(parents=True)
+    (tmp_repo / "course_project" / "outputs" / "checkpoints").mkdir(parents=True)
+    (tmp_repo / "BTL02").mkdir(parents=True)
+    (tmp_repo / "Tuan02" / "Lab02" / "models").mkdir(parents=True)
+
+    (tmp_repo / "course_project" / "data" / "preprocess" / ".gitkeep").write_text(
+        "", encoding="utf-8"
+    )
+    (tmp_repo / "course_project" / "outputs" / "checkpoints" / ".gitkeep").write_text(
+        "", encoding="utf-8"
+    )
+    (tmp_repo / "BTL02" / "README.md").write_text("# Other coursework\n", encoding="utf-8")
+    (tmp_repo / "Tuan02" / "Lab02" / "models" / "mlp_model.pth").write_bytes(b"lab2")
+
+    def _git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            cwd=tmp_repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+
+    _git("init")
+    _git("config", "user.email", "ci-verify@example.com")
+    _git("config", "user.name", "CI Verifier")
+    _git("add", "-A")
+    _git("commit", "-m", "chore: monorepo baseline with gitkeep and sibling labs")
+    base_sha = _git("rev-parse", "HEAD").stdout.strip()
+
+    # Baseline có .gitkeep và thư mục bài tập anh em ở gốc monorepo -> PHẢI PASS
+    V7GitHygieneVerifier.verify_tracked_tree_clean(tmp_repo)
+
+    # Giả lập `git ls-files` trả mã lỗi 128 -> PHẢI FAIL
+    def _broken_ls_files(
+        repo: Path, args: Sequence[str]
+    ) -> subprocess.CompletedProcess[str]:
+        if args and args[0] == "ls-files":
+            return subprocess.CompletedProcess(
+                args=["git", *args], returncode=128, stdout="", stderr="fatal: not a git repo"
+            )
+        return V7GitHygieneVerifier._run_git(repo, args)
+
+    with pytest.raises(AssertionError, match="git ls-files thất bại"):
+        V7GitHygieneVerifier.verify_tracked_tree_clean(
+            tmp_repo, run_git_fn=_broken_ls_files
+        )
+
+    # Kiểm tra từng loại tệp cấm mới trong cây tracked của course_project/ & .venv
+    prohibited_cases = [
+        ("course_project/src/__pycache__/leak.pyc", b"\x00\x01pyc"),
+        ("course_project/outputs/extracted_backup_2026/model.pt", b"ptdata"),
+        ("course_project/output_train.log", b"epoch 1 loss 0.5\n"),
+        ("course_project/data/raw/trạm.csv", "PM2.5\n50\n".encode("utf-8")),
+        (".venv/pyvenv.cfg", b"home = /usr/bin\n"),
+    ]
+    for rel_path, payload in prohibited_cases:
+        _git("reset", "--hard", base_sha)
+        target = tmp_repo / Path(rel_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        _git("add", "-f", rel_path)
+        with pytest.raises(AssertionError, match="cây tracked") as exc_tracked:
+            V7GitHygieneVerifier.verify_tracked_tree_clean(tmp_repo)
+        assert rel_path in str(exc_tracked.value)
+
+    # Kiểm tra thêm tệp mới vào BTL02/ vẫn bị `verify_no_prohibited_additions` chặn
+    _git("reset", "--hard", base_sha)
+    (tmp_repo / "BTL02" / "new_leak.py").write_text("x = 1\n", encoding="utf-8")
+    _git("add", "BTL02/new_leak.py")
+    with pytest.raises(AssertionError) as exc_btl02:
+        V7GitHygieneVerifier.verify_no_prohibited_additions(tmp_repo, base_rev=base_sha)
+    assert "BTL02/new_leak.py" in str(exc_btl02.value)
 
 
 def test_p2_04_v7_guard_fails_on_missing_base_and_force_added_or_staged_files(

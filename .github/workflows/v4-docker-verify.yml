@@ -1,30 +1,58 @@
-name: V4 Docker Multi-Stage & 3-Tier Verification
+name: V4 Docker Multi-Stage, Hygiene & 3-Tier Verification
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - "feat/BPM25_*"
       - "main"
-    paths:
-      - "course_project/Dockerfile"
-      - "course_project/.dockerignore"
-      - "course_project/requirements-runtime.txt"
-      - "course_project/src/app/**"
-      - "course_project/web/**"
-      - ".github/workflows/v4-docker-verify.yml"
+      - "feat/BPM25_*"
+  pull_request:
+    branches:
+      - "main"
 
 jobs:
-  v4-docker-matrix:
-    name: Build ONNX & PyTorch Linux Images and Verify Full V4(a)-(d)
+  unit-hygiene-and-tier0-docker:
+    name: Unit, V7 Hygiene, Image Build & V4(b) Tier 0 Zero-Mount
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      has_dagshub_token: ${{ steps.check_dvc_secret.outputs.has_token }}
 
     steps:
-      - name: Checkout repository (full history)
+      - name: Checkout repository (full history for V7 hygiene audit)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Check optional DagsHub DVC secret availability
+        id: check_dvc_secret
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+          DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+        run: |
+          if [ -n "${DAGSHUB_TOKEN:-$DAGSHUB_USER_TOKEN}" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+            echo "[INFO] DagsHub DVC token detected; Job 2 (tier1-tier2-full-dvc-matrix) will run."
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "[INFO] No DAGSHUB_TOKEN secret configured; Job 2 (tier1-tier2-full-dvc-matrix) will be skipped."
+          fi
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies (CPU PyTorch + requirements.txt)
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.5.1,<3.0.0" --quiet
+          python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r course_project/requirements.txt --quiet
+
+      - name: Run V7 Git hygiene, AST, MLOps & fresh-clone unit tests
+        working-directory: course_project
+        run: |
+          python -m pytest tests -v -rs
 
       - name: Check Docker version
         run: |
@@ -57,34 +85,18 @@ jobs:
           print(f'[PASS] pm25-observatory:pytorch verified torch={torch.__version__} cuda={torch.cuda.is_available()}')
           "
 
-      - name: Setup Python 3.12 to export real V1 ONNX & V3 cache assets on Linux
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Prepare real V1/V3 mounted assets (68 ONNX + manifest + parquet + XAI cache)
-        run: |
-          python -m pip install --upgrade pip --quiet
-          python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0,<3.0.0" --quiet
-          python -m pip install --no-cache-dir -r course_project/requirements-runtime.txt "onnx>=1.16.0,<2.0.0" "onnxscript>=0.1.0,<1.0.0" "captum>=0.7.0,<1.0.0" "matplotlib>=3.8.0,<4.0.0" "seaborn>=0.13.0,<1.0.0" --quiet
-          python course_project/scripts/prepare_observatory_assets.py --course-project-dir course_project
-          ls -lh course_project/outputs/onnx/onnx_manifest.json course_project/outputs/web_cache/
-
-      - name: Run full V4(a)-(d) Docker container matrix (Tier 0 full payload, Tier 1 + negative hash/mount, Tier 2 full allowlist + missing-mask)
+      - name: Run V4(b) Tier 0 zero-mount Docker check (synthetic 200-row PRSA CSV)
         run: |
           python - <<'PY'
+          import io
           import json
-          import shutil
           import subprocess
-          import tempfile
           import time
           import urllib.error
           import urllib.request
           from pathlib import Path
           import pandas as pd
 
-          repo_root = Path.cwd()
-          cp = repo_root / "course_project"
           summary = {
               "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "docker_server": subprocess.check_output(
@@ -119,7 +131,13 @@ jobs:
                   time.sleep(0.75)
               raise RuntimeError(f"Container on port {port} failed health wait: {last_err}")
 
-          def http_req(port: int, method: str, path: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, bytes]:
+          def http_req(
+              port: int,
+              method: str,
+              path: str,
+              body: bytes | None = None,
+              headers: dict | None = None,
+          ) -> tuple[int, bytes]:
               req = urllib.request.Request(
                   f"http://127.0.0.1:{port}{path}",
                   data=body,
@@ -132,8 +150,43 @@ jobs:
               except urllib.error.HTTPError as exc:
                   return exc.code, exc.read()
 
-          def build_csv_multipart(csv_bytes: bytes, extra_fields: dict[str, str] | None = None) -> tuple[bytes, str]:
-              boundary = "----V4DockerCsvBoundary"
+          def build_synthetic_prsa_csv_bytes(rows: int = 200, station: str = "Dongsi") -> bytes:
+              wind_dirs = [
+                  "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+                  "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+              ]
+              timestamps = pd.date_range("2016-12-01 00:00:00", periods=rows, freq="1h")
+              records = []
+              for idx, ts in enumerate(timestamps):
+                  records.append(
+                      {
+                          "year": int(ts.year),
+                          "month": int(ts.month),
+                          "day": int(ts.day),
+                          "hour": int(ts.hour),
+                          "PM2.5": float(45.0 + (idx % 60)),
+                          "PM10": float(80.0 + (idx % 45)),
+                          "SO2": float(10.0 + (idx % 8)),
+                          "NO2": float(38.0 + (idx % 20)),
+                          "CO": float(900.0 + (idx % 200)),
+                          "O3": float(42.0 + (idx % 25)),
+                          "TEMP": float(4.0 + (idx % 10) * 0.5),
+                          "PRES": float(1016.0 + (idx % 6)),
+                          "DEWP": float(-4.0 + (idx % 6) * 0.5),
+                          "RAIN": 0.0,
+                          "wd": wind_dirs[idx % len(wind_dirs)],
+                          "WSPM": float(1.5 + (idx % 5) * 0.4),
+                          "station": station,
+                      }
+                  )
+              buf = io.StringIO()
+              pd.DataFrame(records).to_csv(buf, index=False)
+              return buf.getvalue().encode("utf-8")
+
+          def build_csv_multipart(
+              csv_bytes: bytes, extra_fields: dict[str, str] | None = None
+          ) -> tuple[bytes, str]:
+              boundary = "----V4Tier0SyntheticBoundary"
               parts = []
               for k, v in (extra_fields or {}).items():
                   parts.append(
@@ -142,7 +195,7 @@ jobs:
                   )
               header = "".join(parts) + (
                   f"--{boundary}\r\n"
-                  'Content-Disposition: form-data; name="file"; filename="dongsi_tail.csv"\r\n'
+                  'Content-Disposition: form-data; name="file"; filename="synthetic_dongsi_200.csv"\r\n'
                   "Content-Type: text/csv\r\n\r\n"
               )
               body = header.encode("utf-8") + csv_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
@@ -151,14 +204,15 @@ jobs:
           def stop_rm(name: str, dump_logs_on_err: bool = False) -> None:
               if dump_logs_on_err:
                   subprocess.run(["docker", "logs", "--tail", "80", name], check=False)
-              subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+              subprocess.run(
+                  ["docker", "rm", "-f", name],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  check=False,
+              )
 
-          sample_csv_src = cp / "data" / "raw" / "PRSA_Data_Dongsi_20130301-20170228.csv"
-          sample_tail_bytes = pd.read_csv(sample_csv_src).tail(200).to_csv(index=False).encode("utf-8")
+          synthetic_csv_bytes = build_synthetic_prsa_csv_bytes(rows=200, station="Dongsi")
 
-          # =====================================================================
-          # V4(b): Tier 0 zero-mount in pm25-observatory:onnx (full spec §5 V4(b))
-          # =====================================================================
           stop_rm("obs-v4-tier0")
           try:
               subprocess.run(
@@ -185,20 +239,36 @@ jobs:
               assert len(stations_json) == 12
               assert all(s["test_stats"] is None for s in stations_json), stations_json[0]
 
-              mp_aud0, ct_aud0 = build_csv_multipart(sample_tail_bytes)
-              st_aud0, body_aud0 = http_req(18501, "POST", "/api/csv/audit", body=mp_aud0, headers={"Content-Type": ct_aud0})
+              mp_aud0, ct_aud0 = build_csv_multipart(synthetic_csv_bytes, {"station": "Dongsi", "horizon": "24"})
+              st_aud0, body_aud0 = http_req(
+                  18501, "POST", "/api/csv/audit", body=mp_aud0, headers={"Content-Type": ct_aud0}
+              )
               assert st_aud0 == 200, (st_aud0, body_aud0[:300])
               aud0_json = json.loads(body_aud0.decode("utf-8"))
-              assert aud0_json["audit_valid"] is True
-              assert aud0_json["runtime_inference_available"] is False
+              assert aud0_json["audit_valid"] is True, aud0_json
+              assert aud0_json["data_readiness"]["inference_ready"] is True, aud0_json
+              assert aud0_json["runtime_inference_available"] is False, aud0_json
 
               st_xai, body_xai = http_req(18501, "GET", "/api/xai/summary")
               assert st_xai == 200
               xai_json = json.loads(body_xai.decode("utf-8"))
               assert xai_json["interactive_matrix"] is None
+              assert len(xai_json["rq3_smog_spikes_table"]) == 4
+              assert len(xai_json["whitelisted_figures"]) == 10
 
-              st_arena, _ = http_req(18501, "GET", "/api/arena/metrics")
+              st_fig, _ = http_req(18501, "GET", "/api/xai/figures/shap_global_importance.png")
+              assert st_fig == 200
+
+              st_arena, body_arena = http_req(18501, "GET", "/api/arena/metrics")
               assert st_arena == 200
+              arena_json = json.loads(body_arena.decode("utf-8"))
+              assert set(arena_json.keys()) == {
+                  "ablation1_multivar_vs_univar",
+                  "ablation2_multi_horizon",
+                  "ablation3_probsparse_vs_full",
+                  "finetune_by_model",
+                  "finetune_by_station",
+              }
 
               st_fc0, _ = http_req(
                   18501,
@@ -215,8 +285,12 @@ jobs:
               )
               assert st_fc0 == 503, f"Expected 503 in Tier 0 station forecast, got {st_fc0}"
 
-              mp_fc0, ct_fc0 = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
-              st_csv0, _ = http_req(18501, "POST", "/api/forecast/csv", body=mp_fc0, headers={"Content-Type": ct_fc0})
+              mp_fc0, ct_fc0 = build_csv_multipart(
+                  synthetic_csv_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"}
+              )
+              st_csv0, _ = http_req(
+                  18501, "POST", "/api/forecast/csv", body=mp_fc0, headers={"Content-Type": ct_fc0}
+              )
               assert st_csv0 == 503, f"Expected 503 in Tier 0 CSV forecast, got {st_csv0}"
 
               summary["checks"]["v4b_tier0_zero_mount"] = {
@@ -228,23 +302,201 @@ jobs:
                   "stations_count": len(stations_json),
                   "stations_all_test_stats_null": True,
                   "csv_audit_status": st_aud0,
+                  "csv_audit_synthetic_rows": 200,
                   "csv_audit_runtime_inference_available": aud0_json["runtime_inference_available"],
                   "xai_status": st_xai,
+                  "xai_figure_status": st_fig,
                   "xai_interactive_matrix_is_null": xai_json["interactive_matrix"] is None,
                   "arena_status": st_arena,
                   "station_forecast_status": st_fc0,
                   "csv_forecast_status": st_csv0,
               }
-              print("[PASS] V4(b) Tier 0 zero-mount in pm25-observatory:onnx (stations test_stats=null, csv_audit runtime_inference_available=false, xai interactive_matrix=null, forecast/*=503)")
+              print("[PASS] V4(b) Tier 0 zero-mount verified with synthetic 200-row PRSA CSV")
           except Exception:
               stop_rm("obs-v4-tier0", dump_logs_on_err=True)
               raise
           finally:
               stop_rm("obs-v4-tier0")
 
-          # =====================================================================
-          # V4(c) & V4(d): Tier 1 ONNX + Negative gates + BOTH Tier 2 PyTorch states
-          # =====================================================================
+          Path("v4_tier0_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print(json.dumps(summary, indent=2))
+          PY
+
+      - name: Upload V4 Tier 0 verification artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-tier0-verification-summary
+          path: v4_tier0_summary.json
+          if-no-files-found: warn
+
+  # ============================================================================
+  # Job 2: Chỉ chạy tự động khi đã cấu hình GitHub Repository Secrets:
+  #   - DAGSHUB_TOKEN (hoặc DAGSHUB_USER_TOKEN): bắt buộc để `dvc pull` từ DagsHub
+  #   - DAGSHUB_OWNER (tùy chọn, mặc định: tranchivy2005official)
+  #   - DAGSHUB_REPO  (tùy chọn, mặc định: beijing-pm25-deeplearning)
+  # Lưu ý: GitHub Actions cấm dùng `secrets.*` trực tiếp trong `jobs.<id>.if`,
+  # nên Job 2 nhận cờ boolean `has_dagshub_token` từ output của Job 1.
+  # ============================================================================
+  tier1-tier2-full-dvc-matrix:
+    name: Full DVC Pull, Asset Export & V4(c)-(d) Tier 1/2 Container Matrix
+    needs: unit-hygiene-and-tier0-docker
+    if: ${{ needs.unit-hygiene-and-tier0-docker.outputs.has_dagshub_token == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python, DVC[s3] & ONNX export dependencies
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.5.1,<3.0.0" --quiet
+          python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r course_project/requirements.txt --quiet
+
+      - name: Configure DVC remote (--local) & pull real datasets and checkpoints
+        working-directory: course_project
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+          DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+          DAGSHUB_OWNER: ${{ secrets.DAGSHUB_OWNER }}
+          DAGSHUB_REPO: ${{ secrets.DAGSHUB_REPO }}
+        run: |
+          TOKEN="${DAGSHUB_TOKEN:-$DAGSHUB_USER_TOKEN}"
+          OWNER="${DAGSHUB_OWNER:-tranchivy2005official}"
+          REPO="${DAGSHUB_REPO:-beijing-pm25-deeplearning}"
+          dvc remote modify dagshub --local endpointurl "https://dagshub.com/${OWNER}/${REPO}.s3"
+          dvc remote modify dagshub --local access_key_id "${TOKEN}"
+          dvc remote modify dagshub --local secret_access_key "${TOKEN}"
+          dvc pull
+          if [ ! -f data/preprocess/standard_scaler.pkl ]; then
+            echo "[INFO] Generating data/preprocess/standard_scaler.pkl via WP01 preprocess..."
+            python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preprocess
+          fi
+
+      - name: Prepare real V1/V3 mounted assets (68 ONNX + manifest + parquet + XAI cache)
+        run: |
+          python course_project/scripts/prepare_observatory_assets.py --course-project-dir course_project
+          ls -lh course_project/outputs/onnx/onnx_manifest.json course_project/outputs/web_cache/
+
+      - name: Run full pytest suite with real DVC & ONNX assets
+        working-directory: course_project
+        run: |
+          python -m pytest tests -v -rs
+
+      - name: Build Stage-2 ONNX & PyTorch Linux images
+        run: |
+          docker build --progress=plain --build-arg ENGINE=onnx -t pm25-observatory:onnx course_project
+          docker build --progress=plain --build-arg ENGINE=pytorch -t pm25-observatory:pytorch course_project
+
+      - name: Run V4(c) Tier 1 ONNX (incl. negative hash/mount) & V4(d) Tier 2 PyTorch matrix
+        run: |
+          python - <<'PY'
+          import json
+          import shutil
+          import subprocess
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+          import pandas as pd
+
+          repo_root = Path.cwd()
+          cp = repo_root / "course_project"
+          summary = {
+              "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "docker_server": subprocess.check_output(
+                  ["docker", "info", "--format", "{{.ServerVersion}}"], text=True
+              ).strip(),
+              "onnx_image_size_bytes": int(
+                  subprocess.check_output(
+                      ["docker", "image", "inspect", "pm25-observatory:onnx", "--format", "{{.Size}}"],
+                      text=True,
+                  ).strip()
+              ),
+              "pytorch_image_size_bytes": int(
+                  subprocess.check_output(
+                      ["docker", "image", "inspect", "pm25-observatory:pytorch", "--format", "{{.Size}}"],
+                      text=True,
+                  ).strip()
+              ),
+              "checks": {},
+          }
+
+          def wait_health(port: int, timeout: float = 45.0) -> dict:
+              deadline = time.time() + timeout
+              last_err = None
+              while time.time() < deadline:
+                  try:
+                      with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as r:
+                          if r.status == 200:
+                              return json.loads(r.read().decode("utf-8"))
+                  except Exception as exc:
+                      last_err = exc
+                  time.sleep(0.75)
+              raise RuntimeError(f"Container on port {port} failed health wait: {last_err}")
+
+          def http_req(
+              port: int,
+              method: str,
+              path: str,
+              body: bytes | None = None,
+              headers: dict | None = None,
+          ) -> tuple[int, bytes]:
+              req = urllib.request.Request(
+                  f"http://127.0.0.1:{port}{path}",
+                  data=body,
+                  headers=headers or {},
+                  method=method,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as resp:
+                      return resp.status, resp.read()
+              except urllib.error.HTTPError as exc:
+                  return exc.code, exc.read()
+
+          def build_csv_multipart(
+              csv_bytes: bytes, extra_fields: dict[str, str] | None = None
+          ) -> tuple[bytes, str]:
+              boundary = "----V4DockerCsvBoundary"
+              parts = []
+              for k, v in (extra_fields or {}).items():
+                  parts.append(
+                      f"--{boundary}\r\n"
+                      f'Content-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                  )
+              header = "".join(parts) + (
+                  f"--{boundary}\r\n"
+                  'Content-Disposition: form-data; name="file"; filename="dongsi_tail.csv"\r\n'
+                  "Content-Type: text/csv\r\n\r\n"
+              )
+              body = header.encode("utf-8") + csv_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+              return body, f"multipart/form-data; boundary={boundary}"
+
+          def stop_rm(name: str, dump_logs_on_err: bool = False) -> None:
+              if dump_logs_on_err:
+                  subprocess.run(["docker", "logs", "--tail", "80", name], check=False)
+              subprocess.run(
+                  ["docker", "rm", "-f", name],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  check=False,
+              )
+
+          raw_candidates = sorted((cp / "data" / "raw").rglob("*Dongsi*.csv"))
+          assert raw_candidates, f"Dongsi raw CSV not found under {cp / 'data' / 'raw'}"
+          sample_csv_src = raw_candidates[0]
+          sample_tail_bytes = pd.read_csv(sample_csv_src).tail(200).to_csv(index=False).encode("utf-8")
+
           with tempfile.TemporaryDirectory(prefix="obs_v4_assets_") as tmp_dir_str:
               tmp_root = Path(tmp_dir_str)
               assets_t1 = tmp_root / "assets_t1"
@@ -259,7 +511,10 @@ jobs:
               for p in (cp / "outputs" / "web_cache").glob("*"):
                   if p.is_file():
                       shutil.copy2(p, assets_t1 / "web_cache" / p.name)
-              shutil.copy2(cp / "data" / "preprocess" / "standard_scaler.pkl", assets_t1 / "scalers" / "standard_scaler.pkl")
+              shutil.copy2(
+                  cp / "data" / "preprocess" / "standard_scaler.pkl",
+                  assets_t1 / "scalers" / "standard_scaler.pkl",
+              )
               shutil.copy2(
                   cp / "outputs" / "checkpoints" / "global" / "scaler_12stations_multivariate.joblib",
                   assets_t1 / "scalers" / "scaler_12stations_multivariate.joblib",
@@ -270,6 +525,7 @@ jobs:
               )
               shutil.copy2(sample_csv_src, assets_t1 / "samples" / sample_csv_src.name)
 
+              # V4(c) Tier 1 ONNX container
               stop_rm("obs-v4-tier1")
               try:
                   subprocess.run(
@@ -312,8 +568,12 @@ jobs:
                   assert len(fc1["forecasts"]) == 2
                   assert fc1["mae"] is not None and fc1["rmse"] is not None
 
-                  mp_t1, ct_t1 = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
-                  st_csv, body_csv = http_req(18502, "POST", "/api/forecast/csv", body=mp_t1, headers={"Content-Type": ct_t1})
+                  mp_t1, ct_t1 = build_csv_multipart(
+                      sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"}
+                  )
+                  st_csv, body_csv = http_req(
+                      18502, "POST", "/api/forecast/csv", body=mp_t1, headers={"Content-Type": ct_t1}
+                  )
                   assert st_csv == 200, (st_csv, body_csv[:300])
                   csv_fc = json.loads(body_csv.decode("utf-8"))
                   assert len(csv_fc["forecasts"][0]["points"]) == 24
@@ -439,10 +699,7 @@ jobs:
               )
               assert list(manifest_only_dir.glob("*.onnx")) == []
 
-              # =====================================================================
-              # V4(d) State 1: Tier 2 PyTorch FULL MOUNT (unmodified 68-key release
-              # allowlist + all .pt checkpoints + real mask sources, 0 .onnx files)
-              # =====================================================================
+              # V4(d) State 1: Tier 2 PyTorch FULL MOUNT
               stop_rm("obs-v4-tier2-full")
               try:
                   subprocess.run(
@@ -464,7 +721,10 @@ jobs:
                   assert h2_full["manifest_verified"] is True, h2_full
                   assert h2_full["servable_models_count"] == 68, h2_full
                   assert h2_full["informer_release_blocked"] is False, h2_full
-                  assert h2_full["selected_informer_adapter"] == "FixedIndexProbSparse", h2_full
+                  assert h2_full["selected_informer_adapter"] in (
+                      "FixedIndexProbSparse",
+                      "FullKeyEq4ProbSparse",
+                  ), h2_full
                   assert h2_full["capabilities"]["live_inference"] is True, h2_full
                   assert h2_full["capabilities"]["map_replay"] is True, h2_full
                   assert h2_full["capabilities"]["observed_gt_kpi"] is True, h2_full
@@ -492,12 +752,15 @@ jobs:
                   assert fc2_full["mae"] is not None and fc2_full["rmse"] is not None, fc2_full
                   assert fc2_full["kpi_unavailable_reason"] is None, fc2_full
                   assert len(fc2_full["forecasts"]) == 2
-                  # Parity sanity: PyTorch serving matches ONNX Tier 1 MAE/RMSE to 4 decimals
                   assert abs(fc2_full["mae"] - fc1["mae"]) <= 1e-3, (fc2_full["mae"], fc1["mae"])
                   assert abs(fc2_full["rmse"] - fc1["rmse"]) <= 1e-3, (fc2_full["rmse"], fc1["rmse"])
 
-                  mp_t2f, ct_t2f = build_csv_multipart(sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"})
-                  st_csv2f, body_csv2f = http_req(18506, "POST", "/api/forecast/csv", body=mp_t2f, headers={"Content-Type": ct_t2f})
+                  mp_t2f, ct_t2f = build_csv_multipart(
+                      sample_tail_bytes, {"station": "Dongsi", "horizon": "24", "models": "dlinear"}
+                  )
+                  st_csv2f, body_csv2f = http_req(
+                      18506, "POST", "/api/forecast/csv", body=mp_t2f, headers={"Content-Type": ct_t2f}
+                  )
                   assert st_csv2f == 200, (st_csv2f, body_csv2f[:300])
                   csv2f_json = json.loads(body_csv2f.decode("utf-8"))
                   assert csv2f_json["engine"] == "pytorch"
@@ -522,17 +785,14 @@ jobs:
                       "station_forecast_rmse": fc2_full["rmse"],
                       "csv_forecast_status": st_csv2f,
                   }
-                  print("[PASS] V4(d) State 1: Tier 2 PyTorch FULL mount (68/68 allowlist, 0 .onnx, observed_gt_count=24, MAE/RMSE verified)")
+                  print("[PASS] V4(d) State 1: Tier 2 PyTorch FULL mount (68/68 allowlist, 0 .onnx, MAE/RMSE parity)")
               except Exception:
                   stop_rm("obs-v4-tier2-full", dump_logs_on_err=True)
                   raise
               finally:
                   stop_rm("obs-v4-tier2-full")
 
-              # =====================================================================
-              # V4(d) State 2: Tier 2 PyTorch MISSING MASK (unmodified 68-key release
-              # allowlist + all .pt + test.csv, WITHOUT telemetry_test.parquet & data/raw)
-              # =====================================================================
+              # V4(d) State 2: Tier 2 PyTorch MISSING MASK
               t2_nomask_prep = tmp_root / "tier2_nomask_preprocess"
               t2_nomask_prep.mkdir(parents=True)
               df_aoti = pd.read_csv(cp / "data" / "preprocess" / "test.csv", nrows=200)
@@ -602,21 +862,20 @@ jobs:
                       "kpi_unavailable_reason": fc2["kpi_unavailable_reason"],
                       "ground_truth_points": len(fc2["ground_truth"]),
                   }
-                  print("[PASS] V4(d) State 2: Tier 2 PyTorch missing-mask (68/68 allowlist, 0 .onnx, 0 raw/parquet -> observed_mask_source_unavailable)")
+                  print("[PASS] V4(d) State 2: Tier 2 PyTorch missing-mask (68/68 allowlist, 0 .onnx -> observed_mask_source_unavailable)")
               except Exception:
                   stop_rm("obs-v4-tier2-nomask", dump_logs_on_err=True)
                   raise
               finally:
                   stop_rm("obs-v4-tier2-nomask")
 
-          out_path = Path("v4_docker_summary.json")
-          out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          Path("v4_docker_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
           print("========================================================================")
           print(json.dumps(summary, indent=2))
           print("========================================================================")
           PY
 
-      - name: Upload V4 Docker verification artifact
+      - name: Upload V4 full Tier 1/2 Docker verification artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:

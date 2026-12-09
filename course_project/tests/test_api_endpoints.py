@@ -76,6 +76,7 @@ if str(COURSE_PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(COURSE_PROJECT_DIR))
 
 from src.app.api import ObservatoryAppFactory, app
+from src.app.asset_registry import AssetRegistry
 from src.app.config import ObservatoryConfig
 from src.app.concurrency import (
     BoundedComputeGate,
@@ -201,6 +202,26 @@ def test_all_12_endpoints_happy_path_and_boundary_test_end(
     bao gồm kiểm tra biên `t₀ = test_end` (`2017-02-28T23:00:00+08:00`) cho Review Focus #3
     và chặn Path Traversal trên `/api/xai/figures/{filename}` cho Review Focus #5.
     """
+    # Kiểm tra tài nguyên Tier 1 thực tế đã được tải từ DVC và chuẩn bị qua prepare_observatory_assets.py chưa
+    live_paths = AssetRegistry(ObservatoryConfig(engine_mode="onnx")).resolve_paths()
+    required_tier1_paths = (
+        live_paths.onnx_manifest_path,
+        live_paths.telemetry_parquet_path,
+        live_paths.smog_episodes_path,
+        live_paths.xai_interactive_path,
+        live_paths.s1_scaler_path,
+        live_paths.s2_scaler_path,
+        live_paths.s2_uni_scaler_path,
+    )
+    if (
+        not all(p.exists() for p in required_tier1_paths)
+        or live_paths.sample_csv_path is None
+        or not live_paths.sample_csv_path.exists()
+    ):
+        pytest.skip(
+            "Cần chạy dvc pull / prepare_observatory_assets.py để có đầy đủ artifact Tier 1 cho 12 endpoints."
+        )
+
     # 1. GET /api/health
     r_health = default_client.get("/api/health")
     assert r_health.status_code == 200
@@ -629,6 +650,35 @@ def test_tier0_zero_mount_and_tier2_missing_mask_honesty(tmp_path: Path) -> None
         assert fc0.status_code == 503
 
     # --- Phần B: Cấp 2 (PyTorch Fallback thật, 0 tệp .onnx) thiếu cả telemetry_test.parquet lẫn data/raw/ ---
+    dlinear_key = "dlinear_multivariate_H24_pretrained"
+    real_test_csv = COURSE_PROJECT_DIR / "data" / "preprocess" / "test.csv"
+    required_t2_paths = (
+        real_test_csv,
+        COURSE_PROJECT_DIR / "data" / "preprocess" / "standard_scaler.pkl",
+        COURSE_PROJECT_DIR
+        / "outputs"
+        / "checkpoints"
+        / "global"
+        / "scaler_12stations_multivariate.joblib",
+        COURSE_PROJECT_DIR
+        / "outputs"
+        / "checkpoints"
+        / "global"
+        / "scaler_12stations_univariate.joblib",
+        COURSE_PROJECT_DIR / "outputs" / "onnx" / "onnx_manifest.json",
+        COURSE_PROJECT_DIR
+        / "outputs"
+        / "checkpoints"
+        / "global"
+        / f"{dlinear_key}.pt",
+    )
+    if importlib.util.find_spec("torch") is None or not all(
+        p.exists() for p in required_t2_paths
+    ):
+        pytest.skip(
+            "Phần A (Tier 0 zero-mount) đã PASS; cần chạy dvc pull / prepare_observatory_assets.py để có test.csv, scaler, onnx_manifest.json và checkpoint .pt thật cho Phần B."
+        )
+
     tier2_root = tmp_path / "tier2_no_mask"
     (tier2_root / "data" / "preprocess").mkdir(parents=True, exist_ok=True)
     (tier2_root / "outputs" / "onnx").mkdir(parents=True, exist_ok=True)
@@ -637,7 +687,6 @@ def test_tier0_zero_mount_and_tier2_missing_mask_honesty(tmp_path: Path) -> None
     )
 
     # Tạo test.csv nhỏ gọn (140 giờ cho Aotizhongxin) đã chuẩn hóa s1 và không có cột pm25_is_observed
-    real_test_csv = COURSE_PROJECT_DIR / "data" / "preprocess" / "test.csv"
     df_sub = pd.read_csv(real_test_csv, nrows=200)
     df_aoti = df_sub[df_sub["station"] == "Aotizhongxin"].iloc[:140].copy()
     df_aoti.to_csv(tier2_root / "data" / "preprocess" / "test.csv", index=False)
@@ -675,7 +724,6 @@ def test_tier0_zero_mount_and_tier2_missing_mask_honesty(tmp_path: Path) -> None
             encoding="utf-8"
         )
     )
-    dlinear_key = "dlinear_multivariate_H24_pretrained"
     raw_manifest_t2["models"] = {
         dlinear_key: raw_manifest_t2["models"][dlinear_key]
     }
@@ -745,11 +793,17 @@ def test_blocked_informer_model_returns_503_in_onnx_and_pytorch_modes(
     yêu cầu trực tiếp `"informer"` phải bị chặn với `HTTP 503` (`MODEL_NOT_SERVABLE`) ở cả chế độ
     `engine_mode="onnx"` và `engine_mode="pytorch"`.
     """
-    raw_manifest = json.loads(
-        (COURSE_PROJECT_DIR / "outputs" / "onnx" / "onnx_manifest.json").read_text(
-            encoding="utf-8"
+    manifest_file = COURSE_PROJECT_DIR / "outputs" / "onnx" / "onnx_manifest.json"
+    live_paths = AssetRegistry(ObservatoryConfig()).resolve_paths()
+    if not manifest_file.exists() or not (
+        live_paths.telemetry_parquet_path.exists()
+        or (live_paths.test_csv_path.exists() and live_paths.s1_scaler_path.exists())
+    ):
+        pytest.skip(
+            "Cần chạy dvc pull / prepare_observatory_assets.py để có onnx_manifest.json và tài nguyên suy luận thật."
         )
-    )
+
+    raw_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
     raw_manifest["informer_release_blocked"] = True
     raw_manifest["selected_informer_adapter"] = None
     models_dict = raw_manifest.get("models", {})
@@ -900,6 +954,7 @@ def test_v6_queue_overflow_and_wait_timeout_return_429() -> None:
         gate.set_test_worker_hook(blocking_hook)
         fastapi_app = ObservatoryAppFactory.create_app(config=cfg, compute_gate=gate)
         transport = httpx.ASGITransport(app=fastapi_app)
+        caps, _ = fastapi_app.state.observatory_service.registry.compute_capabilities()
 
         req_body = {
             "station": "Dongsi",
@@ -908,22 +963,27 @@ def test_v6_queue_overflow_and_wait_timeout_return_429() -> None:
             "models": ["dlinear"],
             "variant": "pretrained",
         }
+        csv_ok, origin_ok = _build_valid_csv_bytes(hours=100, station="Dongsi")
+
+        async def _send_compute_req(ac: httpx.AsyncClient) -> httpx.Response:
+            if caps.live_inference:
+                return await ac.post("/api/forecast/station", json=req_body)
+            return await ac.post(
+                "/api/csv/audit",
+                files={"file": ("v6_queue.csv", csv_ok, "text/csv")},
+                data={"station": "Dongsi", "origin_iso": origin_ok},
+            )
 
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as ac:
             try:
-                task_holder = asyncio.create_task(
-                    ac.post("/api/forecast/station", json=req_body)
-                )
+                task_holder = asyncio.create_task(_send_compute_req(ac))
                 await asyncio.wait_for(worker_entered.wait(), timeout=2.0)
 
                 # Đưa 4 request vào hàng đợi (max_waiting = 4)
                 waiting_tasks = [
-                    asyncio.create_task(
-                        ac.post("/api/forecast/station", json=req_body)
-                    )
-                    for _ in range(4)
+                    asyncio.create_task(_send_compute_req(ac)) for _ in range(4)
                 ]
                 deadline = time.monotonic() + 1.5
                 while gate.waiting_count < 4 and time.monotonic() < deadline:
@@ -931,7 +991,7 @@ def test_v6_queue_overflow_and_wait_timeout_return_429() -> None:
                 assert gate.waiting_count == 4
 
                 # Request thứ 6 tràn hàng đợi -> trả ngay 429
-                r_overflow = await ac.post("/api/forecast/station", json=req_body)
+                r_overflow = await _send_compute_req(ac)
                 assert r_overflow.status_code == 429
                 assert (
                     r_overflow.headers.get("x-overload-source") == "app-compute-gate"
@@ -1047,19 +1107,43 @@ async def _execute_v6_barrier_verification(
 
     cfg = ObservatoryConfig(engine_mode="onnx")
     fastapi_app = ObservatoryAppFactory.create_app(config=cfg, compute_gate=gate)
-    # Nạp ấm telemetry_repo và engine trước khi đo barrier để Request B hoàn tất dưới 20ms
-    fastapi_app.state.observatory_service.telemetry_repo.has_telemetry()
-    fastapi_app.state.observatory_service.get_engine()
-
-    payload_bytes = json.dumps(
-        {
-            "station": "Dongsi",
-            "origin_iso": "2016-12-15T12:00:00+08:00",
-            "horizon": 24,
-            "models": ["dlinear"],
-            "variant": "pretrained",
-        }
-    ).encode("utf-8")
+    caps, _ = fastapi_app.state.observatory_service.registry.compute_capabilities()
+    if caps.live_inference:
+        # Nạp ấm telemetry_repo và engine trước khi đo barrier để Request B hoàn tất dưới 20ms
+        fastapi_app.state.observatory_service.telemetry_repo.has_telemetry()
+        fastapi_app.state.observatory_service.get_engine()
+        target_path = "/api/forecast/station"
+        content_type_header = b"application/json"
+        payload_bytes = json.dumps(
+            {
+                "station": "Dongsi",
+                "origin_iso": "2016-12-15T12:00:00+08:00",
+                "horizon": 24,
+                "models": ["dlinear"],
+                "variant": "pretrained",
+            }
+        ).encode("utf-8")
+    else:
+        # Clone sạch (Tier 0): dùng endpoint tính toán có gate /api/csv/audit để vẫn kiểm định đủ V6
+        csv_ok, origin_ok = _build_valid_csv_bytes(hours=100, station="Dongsi")
+        boundary = "----ObsV6BarrierBoundary"
+        target_path = "/api/csv/audit"
+        content_type_header = f"multipart/form-data; boundary={boundary}".encode("ascii")
+        payload_bytes = (
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="station"\r\n\r\n'
+                "Dongsi\r\n"
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="origin_iso"\r\n\r\n'
+                f"{origin_ok}\r\n"
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="file"; filename="v6_barrier.csv"\r\n'
+                "Content-Type: text/csv\r\n\r\n"
+            ).encode("utf-8")
+            + csv_ok
+            + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        )
 
     # Chuẩn bị ASGI scope, receive và send cho Request A và Request B
     a_body_sent = False
@@ -1100,11 +1184,11 @@ async def _execute_v6_barrier_verification(
             "http_version": "1.1",
             "method": "POST",
             "scheme": "http",
-            "path": "/api/forecast/station",
-            "raw_path": b"/api/forecast/station",
+            "path": target_path,
+            "raw_path": target_path.encode("ascii"),
             "query_string": b"",
             "headers": [
-                (b"content-type", b"application/json"),
+                (b"content-type", content_type_header),
                 (b"x-test-request-tag", tag.encode("ascii")),
             ],
         }
@@ -1314,6 +1398,12 @@ def test_sample_forecast_invalid_json_and_horizon_return_422(
     Xác minh M2: POST /api/forecast/csv/sample phải trả HTTP 422 có cấu trúc cho JSON hỏng,
     non-dict JSON, UTF-8 lỗi và horizon không phải số nguyên hợp lệ, đồng thời vẫn hỗ trợ body rỗng.
     """
+    caps, _ = AssetRegistry(ObservatoryConfig(engine_mode="onnx")).compute_capabilities()
+    if not (caps.live_inference and caps.csv_sample_available):
+        pytest.skip(
+            "Cần chạy dvc pull / prepare_observatory_assets.py để có mẫu CSV và runtime ONNX thật cho /api/forecast/csv/sample."
+        )
+
     # Body hỏng UTF-8 -> 422
     r_bad_utf8 = default_client.post(
         "/api/forecast/csv/sample",

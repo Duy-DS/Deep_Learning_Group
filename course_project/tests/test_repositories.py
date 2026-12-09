@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import List
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -27,6 +28,7 @@ from src.app.asset_registry import (
     S2_EXPECTED_FEATURES,
     S2_UNI_EXPECTED_FEATURES,
     AssetRegistry,
+    LightweightStandardScaler,
     ManifestStatus,
     ResolvedAssetPaths,
     ScalerBundle,
@@ -99,6 +101,15 @@ def test_real_scalers_feature_order_and_bit_exact_stats() -> None:
     """Xác minh 3 scaler thực tế s1 (30 cột la bàn), s2 (31 cột chữ cái), s2_uni (1 cột)."""
     cfg = ObservatoryConfig()
     registry = AssetRegistry(cfg)
+    paths = registry.resolve_paths()
+    if not (
+        paths.s1_scaler_path.exists()
+        and paths.s2_scaler_path.exists()
+        and paths.s2_uni_scaler_path.exists()
+    ):
+        pytest.skip(
+            "Cần chạy dvc pull để có 3 tệp scaler thật (standard_scaler.pkl, scaler_12stations_*.joblib)."
+        )
     bundle = registry.load_scalers()
 
     assert isinstance(bundle, ScalerBundle)
@@ -381,22 +392,47 @@ def test_tier2_missing_mask_honesty_when_only_test_csv_mounted(tmp_path: Path) -
         rows.append(row)
     pd.DataFrame(rows).to_csv(preprocess_dir / "test.csv", index=False)
 
-    # Sao chép 3 scaler sang tmp_path để đủ scaler
+    # Sao chép 3 scaler thật nếu đã dvc pull; nếu clone sạch thì xuất 3 LightweightStandardScaler tổng hợp chuẩn
     real_cfg = ObservatoryConfig()
-    shutil.copy2(
-        real_cfg.preprocess_data_dir / "standard_scaler.pkl",
-        preprocess_dir / "standard_scaler.pkl",
-    )
     global_ckpt_dir = tmp_path / "outputs" / "checkpoints" / "global"
     global_ckpt_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(
-        real_cfg.global_ckpt_dir / "scaler_12stations_multivariate.joblib",
-        global_ckpt_dir / "scaler_12stations_multivariate.joblib",
-    )
-    shutil.copy2(
-        real_cfg.global_ckpt_dir / "scaler_12stations_univariate.joblib",
-        global_ckpt_dir / "scaler_12stations_univariate.joblib",
-    )
+    real_s1 = real_cfg.preprocess_data_dir / "standard_scaler.pkl"
+    real_s2 = real_cfg.global_ckpt_dir / "scaler_12stations_multivariate.joblib"
+    real_s2_uni = real_cfg.global_ckpt_dir / "scaler_12stations_univariate.joblib"
+
+    if real_s1.exists() and real_s2.exists() and real_s2_uni.exists():
+        shutil.copy2(real_s1, preprocess_dir / "standard_scaler.pkl")
+        shutil.copy2(real_s2, global_ckpt_dir / "scaler_12stations_multivariate.joblib")
+        shutil.copy2(real_s2_uni, global_ckpt_dir / "scaler_12stations_univariate.joblib")
+    else:
+        s1_syn = LightweightStandardScaler()
+        s1_syn.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
+        s1_syn.n_features_in_ = len(S1_EXPECTED_FEATURES)
+        s1_syn.mean_ = np.zeros(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+        s1_syn.scale_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+        s1_syn.var_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+
+        s2_syn = LightweightStandardScaler()
+        s2_syn.feature_names_in_ = np.asarray(S2_EXPECTED_FEATURES, dtype=object)
+        s2_syn.n_features_in_ = len(S2_EXPECTED_FEATURES)
+        s2_mean = np.zeros(len(S2_EXPECTED_FEATURES), dtype=np.float64)
+        s2_scale = np.ones(len(S2_EXPECTED_FEATURES), dtype=np.float64)
+        s2_mean[0] = ObservatoryConfig.S2_PM25_MEAN
+        s2_scale[0] = ObservatoryConfig.S2_PM25_SCALE
+        s2_syn.mean_ = s2_mean
+        s2_syn.scale_ = s2_scale
+        s2_syn.var_ = s2_scale**2
+
+        s2_uni_syn = LightweightStandardScaler()
+        s2_uni_syn.feature_names_in_ = np.asarray(S2_UNI_EXPECTED_FEATURES, dtype=object)
+        s2_uni_syn.n_features_in_ = 1
+        s2_uni_syn.mean_ = np.array([ObservatoryConfig.S2_PM25_MEAN], dtype=np.float64)
+        s2_uni_syn.scale_ = np.array([ObservatoryConfig.S2_PM25_SCALE], dtype=np.float64)
+        s2_uni_syn.var_ = s2_uni_syn.scale_**2
+
+        joblib.dump(s1_syn, preprocess_dir / "standard_scaler.pkl")
+        joblib.dump(s2_syn, global_ckpt_dir / "scaler_12stations_multivariate.joblib")
+        joblib.dump(s2_uni_syn, global_ckpt_dir / "scaler_12stations_univariate.joblib")
 
     cfg = ObservatoryConfig(course_project_dir=tmp_path)
     registry = AssetRegistry(cfg)
@@ -653,6 +689,21 @@ def test_concurrent_lazy_init_scalers_and_telemetry_repo() -> None:
     import threading
 
     registry = AssetRegistry(ObservatoryConfig())
+    paths = registry.resolve_paths()
+    has_scalers = (
+        paths.s1_scaler_path.exists()
+        and paths.s2_scaler_path.exists()
+        and paths.s2_uni_scaler_path.exists()
+    )
+    has_telemetry_with_mask = paths.telemetry_parquet_path.exists() or (
+        paths.test_csv_path.exists()
+        and paths.raw_data_dir.exists()
+        and any(paths.raw_data_dir.rglob("*.csv"))
+    )
+    if not (has_scalers and has_telemetry_with_mask):
+        pytest.skip(
+            "Cần chạy dvc pull / prepare_observatory_assets.py để có 3 scaler và dữ liệu telemetry thật."
+        )
     repo = TelemetryRepository(registry)
     barrier = threading.Barrier(8)
 
@@ -680,8 +731,17 @@ def test_lightweight_scaler_parity_and_zero_sklearn_import() -> None:
     - Nạp bộ 3 scaler thật qua AssetRegistry.load_scalers() mà KHÔNG nạp sklearn hay scipy.
     - Cho kết quả biến đổi khớp bit-exact (max abs diff == 0.0) so với sklearn.preprocessing.StandardScaler.
     """
-    import joblib
     import subprocess
+
+    paths_probe = AssetRegistry(ObservatoryConfig()).resolve_paths()
+    if not (
+        paths_probe.s1_scaler_path.exists()
+        and paths_probe.s2_scaler_path.exists()
+        and paths_probe.s2_uni_scaler_path.exists()
+    ):
+        pytest.skip(
+            "Cần chạy dvc pull để có 3 tệp scaler sklearn thật (standard_scaler.pkl, scaler_12stations_*.joblib)."
+        )
 
     # 1. Xác minh tiến trình cô lập không import sklearn / scipy khi nạp 3 scaler thật
     probe_code = (

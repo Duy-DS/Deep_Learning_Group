@@ -20,7 +20,14 @@ COURSE_PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(COURSE_PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(COURSE_PROJECT_DIR))
 
-from src.app.asset_registry import AssetRegistry, ScalerBundle
+from src.app.asset_registry import (
+    S1_EXPECTED_FEATURES,
+    S2_EXPECTED_FEATURES,
+    S2_UNI_EXPECTED_FEATURES,
+    AssetRegistry,
+    LightweightStandardScaler,
+    ScalerBundle,
+)
 from src.app.config import ObservatoryConfig
 from src.app.csv_validator import PRSAValidator
 from src.app.preprocessing_service import (
@@ -32,11 +39,53 @@ from src.app.preprocessing_service import (
 from src.app.schemas import InferenceReadinessReport
 
 
+def _build_synthetic_scalers() -> ScalerBundle:
+    """Tạo bộ 3 scaler chuẩn tổng hợp (s1 30 cột, s2 31 cột, s2_uni 1 cột) khi chưa kéo DVC."""
+    s1 = LightweightStandardScaler()
+    s1.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
+    s1.n_features_in_ = len(S1_EXPECTED_FEATURES)
+    s1.mean_ = np.zeros(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+    s1.scale_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+    s1.var_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+
+    s2 = LightweightStandardScaler()
+    s2.feature_names_in_ = np.asarray(S2_EXPECTED_FEATURES, dtype=object)
+    s2.n_features_in_ = len(S2_EXPECTED_FEATURES)
+    s2_mean = np.zeros(len(S2_EXPECTED_FEATURES), dtype=np.float64)
+    s2_scale = np.ones(len(S2_EXPECTED_FEATURES), dtype=np.float64)
+    s2_mean[0] = ObservatoryConfig.S2_PM25_MEAN
+    s2_scale[0] = ObservatoryConfig.S2_PM25_SCALE
+    s2.mean_ = s2_mean
+    s2.scale_ = s2_scale
+    s2.var_ = s2_scale**2
+
+    s2_uni = LightweightStandardScaler()
+    s2_uni.feature_names_in_ = np.asarray(S2_UNI_EXPECTED_FEATURES, dtype=object)
+    s2_uni.n_features_in_ = 1
+    s2_uni.mean_ = np.array([ObservatoryConfig.S2_PM25_MEAN], dtype=np.float64)
+    s2_uni.scale_ = np.array([ObservatoryConfig.S2_PM25_SCALE], dtype=np.float64)
+    s2_uni.var_ = s2_uni.scale_**2
+
+    return ScalerBundle(
+        s1=s1,
+        s2=s2,
+        s2_uni=s2_uni,
+        s1_features=S1_EXPECTED_FEATURES,
+        s2_features=S2_EXPECTED_FEATURES,
+        s2_uni_features=S2_UNI_EXPECTED_FEATURES,
+        pm25_mean=ObservatoryConfig.S2_PM25_MEAN,
+        pm25_scale=ObservatoryConfig.S2_PM25_SCALE,
+    )
+
+
 @pytest.fixture(scope="module")
 def real_scalers() -> ScalerBundle:
-    """Nạp bộ 3 scaler thực tế (s1, s2, s2_uni) từ kho tài nguyên."""
+    """Nạp bộ 3 scaler thực tế (s1, s2, s2_uni); fallback bộ scaler tổng hợp chuẩn khi chưa chạy dvc pull."""
     registry = AssetRegistry(ObservatoryConfig())
-    return registry.load_scalers()
+    try:
+        return registry.load_scalers()
+    except FileNotFoundError:
+        return _build_synthetic_scalers()
 
 
 @pytest.fixture()

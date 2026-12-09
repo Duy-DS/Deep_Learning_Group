@@ -432,7 +432,40 @@ def test_pytorch_engine_strict_loads_real_checkpoints_and_deterministic_informer
     )
     from src.models.informer import ProbSparseAttention
 
+    # Kiểm chứng PyTorchForecastEngine ném InferenceOutputError khi đầu ra chứa Inf/NaN
+    # (chạy trên fixture tổng hợp, luôn kiểm thử ngay cả khi chưa chạy dvc pull)
+    pt_registry = _build_synthetic_registry(tmp_path, engine_mode="pytorch")
+    pt_engine = PyTorchForecastEngine(registry=pt_registry)
+    x_bad_out = np.zeros((96, 31), dtype=np.float32)
+
+    class _InfModule(torch.nn.Module):
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            out = torch.zeros((x.size(0), 24), dtype=torch.float32)
+            out[0, 0] = float("inf")
+            return out
+
+    pt_engine._cache["patchtst_multivariate_H24_pretrained"] = (_InfModule(), {})
+    with pytest.raises(InferenceOutputError) as exc_info:
+        pt_engine.predict(
+            model="patchtst",
+            mode="multivariate",
+            horizon=24,
+            variant="pretrained",
+            station=None,
+            x_scaled=x_bad_out,
+        )
+    assert exc_info.value.error_code == "NON_FINITE_MODEL_OUTPUT"
+
     global_dir = COURSE_PROJECT_DIR / "outputs" / "checkpoints" / "global"
+    required_real_ckpts = [
+        global_dir / f"{model_name}_multivariate_H24_pretrained.pt"
+        for model_name in ("lstm", "dlinear", "patchtst", "informer")
+    ]
+    if not all(ckpt.exists() for ckpt in required_real_ckpts):
+        pytest.skip(
+            "Cần chạy dvc pull / prepare_observatory_assets.py để có 4 checkpoint PyTorch thật (lstm, dlinear, patchtst, informer H24)."
+        )
+
     x_tensor = torch.linspace(-1.0, 1.0, steps=1 * 96 * 31, dtype=torch.float32).reshape(1, 96, 31)
 
     for model_name in ("lstm", "dlinear", "patchtst"):
@@ -474,29 +507,6 @@ def test_pytorch_engine_strict_loads_real_checkpoints_and_deterministic_informer
         assert tuple(out1.shape) in {(1, 24), (1, 24, 1)}
         assert bool(torch.isfinite(out1).all())
         assert float(torch.max(torch.abs(out1 - out2)).item()) == 0.0
-
-    # Kiểm chứng PyTorchForecastEngine ném InferenceOutputError khi đầu ra chứa Inf/NaN
-    pt_registry = _build_synthetic_registry(tmp_path, engine_mode="pytorch")
-    pt_engine = PyTorchForecastEngine(registry=pt_registry)
-    x_bad_out = np.zeros((96, 31), dtype=np.float32)
-
-    class _InfModule(torch.nn.Module):
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            out = torch.zeros((x.size(0), 24), dtype=torch.float32)
-            out[0, 0] = float("inf")
-            return out
-
-    pt_engine._cache["patchtst_multivariate_H24_pretrained"] = (_InfModule(), {})
-    with pytest.raises(InferenceOutputError) as exc_info:
-        pt_engine.predict(
-            model="patchtst",
-            mode="multivariate",
-            horizon=24,
-            variant="pretrained",
-            station=None,
-            x_scaled=x_bad_out,
-        )
-    assert exc_info.value.error_code == "NON_FINITE_MODEL_OUTPUT"
 
 
 @pytest.mark.skipif(not HAS_TORCH, reason="Chỉ chạy kiểm thử nạp checkpoint v3 trong môi trường có PyTorch")
