@@ -654,3 +654,69 @@ def test_evaluate_preserves_caller_dataframe_unchanged() -> None:
     assert caller_df["Station"].tolist() == original_stations
     assert len(caller_df) == original_len
     assert "_ts" not in caller_df.columns
+
+
+def test_asset_registry_resolves_seed42_and_legacy_station_checkpoint_names(
+    tmp_path: Path,
+) -> None:
+    """
+    Xác minh `AssetRegistry.resolve_pytorch_checkpoint_path` cho checkpoint fine-tune theo trạm:
+    1. Ưu tiên `stations/<station>/<model>_wp03_<mode>_H<H>_seed42_finetuned.pt` khi tồn tại
+       (kể cả khi tồn tại đồng thời tệp legacy).
+    2. Fallback sang `<model>_wp03_<mode>_H<H>_finetuned.pt` khi chỉ có tệp legacy.
+    3. Fallback sang `<model>_<mode>_H<H>_finetuned.pt` khi không có tiền tố `wp03`.
+    """
+    station_dir = tmp_path / "outputs" / "checkpoints" / "stations" / "Dongsi"
+    station_dir.mkdir(parents=True, exist_ok=True)
+
+    seed42_ckpt = station_dir / "patchtst_wp03_multivariate_H24_seed42_finetuned.pt"
+    legacy_wp03_ckpt = station_dir / "patchtst_wp03_multivariate_H24_finetuned.pt"
+    legacy_plain_ckpt = station_dir / "patchtst_multivariate_H24_finetuned.pt"
+
+    cfg = ObservatoryConfig(course_project_dir=tmp_path)
+    registry = AssetRegistry(cfg)
+
+    # 1. Chỉ có tệp _seed42_finetuned.pt (định dạng v3 từ fine_tune.py trên group/main)
+    seed42_ckpt.write_bytes(b"seed42-v3-checkpoint")
+    resolved_seed42 = registry.resolve_pytorch_checkpoint_path(
+        model="patchtst",
+        mode="multivariate",
+        horizon=24,
+        variant="finetuned",
+        station="Dongsi",
+    )
+    assert resolved_seed42 == seed42_ckpt
+
+    # 2. Tồn tại đồng thời cả _seed42 và legacy -> vẫn ưu tiên _seed42
+    legacy_wp03_ckpt.write_bytes(b"legacy-wp03-checkpoint")
+    resolved_prefer_seed42 = registry.resolve_pytorch_checkpoint_path(
+        model="patchtst",
+        mode="multivariate",
+        horizon=24,
+        variant="finetuned",
+        station="Dongsi",
+    )
+    assert resolved_prefer_seed42 == seed42_ckpt
+
+    # 3. Xóa _seed42, chỉ còn legacy wp03 -> fallback đúng tệp legacy wp03
+    seed42_ckpt.unlink()
+    resolved_legacy_wp03 = registry.resolve_pytorch_checkpoint_path(
+        model="patchtst",
+        mode="multivariate",
+        horizon=24,
+        variant="finetuned",
+        station="Dongsi",
+    )
+    assert resolved_legacy_wp03 == legacy_wp03_ckpt
+
+    # 4. Xóa legacy wp03, chỉ còn legacy không có wp03 -> fallback đúng tệp legacy cuối
+    legacy_wp03_ckpt.unlink()
+    legacy_plain_ckpt.write_bytes(b"legacy-plain-checkpoint")
+    resolved_legacy_plain = registry.resolve_pytorch_checkpoint_path(
+        model="patchtst",
+        mode="multivariate",
+        horizon=24,
+        variant="finetuned",
+        station="Dongsi",
+    )
+    assert resolved_legacy_plain == legacy_plain_ckpt

@@ -431,7 +431,7 @@ class PyTorchCheckpointLoader:
         fname = ckpt_path.stem.lower()
 
         if not meta.get("model_name"):
-            for candidate in ("patchtst", "informer", "dlinear", "lstm"):
+            for candidate in ("patchtst", "informer_full", "informer", "dlinear", "lstm"):
                 if fname.startswith(candidate) or f"_{candidate}_" in fname:
                     meta["model_name"] = candidate
                     break
@@ -462,6 +462,29 @@ class PyTorchCheckpointLoader:
                 str(k).startswith(("model.", "backbone.", "res_scale", "station_bias"))
                 for k in state_dict.keys()
             )
+
+        if "use_residual_anchor" in meta and meta["use_residual_anchor"] is not None:
+            meta["use_residual_anchor"] = bool(meta["use_residual_anchor"])
+        else:
+            meta["use_residual_anchor"] = any(
+                str(k).startswith(("res_scale", "station_bias"))
+                for k in state_dict.keys()
+            )
+
+        if "use_revin_wrapper" in meta and meta["use_revin_wrapper"] is not None:
+            meta["use_revin_wrapper"] = bool(meta["use_revin_wrapper"])
+        elif any(
+            str(k).startswith(("backbone.", "model.backbone."))
+            for k in state_dict.keys()
+        ):
+            meta["use_revin_wrapper"] = True
+        else:
+            meta["use_revin_wrapper"] = None
+
+        raw_model_kwargs = meta.get("model_kwargs")
+        meta["model_kwargs"] = (
+            dict(raw_model_kwargs) if isinstance(raw_model_kwargs, dict) else None
+        )
 
         return meta
 
@@ -515,6 +538,9 @@ class PyTorchCheckpointLoader:
         in_features = int(meta["in_features"])
         dropout = float(meta["dropout"])
         use_wrappers = bool(meta["use_wrappers"])
+        use_residual_anchor = bool(meta["use_residual_anchor"])
+        use_revin_wrapper = meta.get("use_revin_wrapper", None)
+        model_kwargs = meta.get("model_kwargs", None)
 
         model = build_model(
             model_name=model_name,
@@ -524,6 +550,9 @@ class PyTorchCheckpointLoader:
             device=device,
             dropout=dropout,
             use_wrappers=use_wrappers,
+            use_residual_anchor=use_residual_anchor,
+            use_revin_wrapper=use_revin_wrapper,
+            model_kwargs=model_kwargs,
         )
         model.load_state_dict(state_dict, strict=True)
         model.eval()
@@ -708,6 +737,40 @@ class PyTorchForecastEngine(BaseForecastEngine):
                 del old_pair
             gc.collect()
 
+    def _predict_raw(
+        self,
+        pt_model: Any,
+        x_input: np.ndarray,
+        horizon: int,
+    ) -> np.ndarray:
+        """
+        Thực thi lan truyền tiến PyTorch không gradient và chuẩn hóa hình học đầu ra
+        từ `(B, H, 1)` về `(B, H)` thống nhất với `OnnxForecastEngine`.
+
+        Tham số:
+            pt_model (Any): Mô hình PyTorch ở chế độ `.eval()`.
+            x_input (np.ndarray): Tensor đầu vào `float32` kích thước `(B, L, D)`.
+            horizon (int): Tầm dự báo kỳ vọng `H`.
+
+        Trả về:
+            np.ndarray: Mảng dự báo z-score (dạng `(B, H)` khi khớp kích thước tầm dự báo).
+        """
+        if not _TORCH_AVAILABLE:
+            raise RuntimeError("PyTorch chưa được cài đặt trong môi trường hiện tại.")
+        bsz = int(x_input.shape[0])
+        horizon_int = int(horizon)
+        with torch.no_grad():
+            x_tensor = torch.from_numpy(x_input)
+            y_tensor = pt_model(x_tensor)
+            if (
+                y_tensor.ndim == 3
+                and int(y_tensor.shape[0]) == bsz
+                and int(y_tensor.shape[1]) == horizon_int
+                and int(y_tensor.shape[2]) == 1
+            ):
+                y_tensor = y_tensor.reshape(bsz, horizon_int)
+            return y_tensor.detach().cpu().numpy()
+
     def predict(
         self,
         model: str,
@@ -751,12 +814,11 @@ class PyTorchForecastEngine(BaseForecastEngine):
                 station=station_arg,
                 entry=entry,
             )
-            if not _TORCH_AVAILABLE:
-                raise RuntimeError("PyTorch chưa được cài đặt trong môi trường hiện tại.")
-            with torch.no_grad():
-                x_tensor = torch.from_numpy(x_input)
-                y_tensor = pt_model(x_tensor)
-                raw_arr = y_tensor.detach().cpu().numpy()
+            raw_arr = self._predict_raw(
+                pt_model=pt_model,
+                x_input=x_input,
+                horizon=horizon,
+            )
             del pt_model
 
         values_z, values_ugm3 = self._validate_and_inverse_transform(

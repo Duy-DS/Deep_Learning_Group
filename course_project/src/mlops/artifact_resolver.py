@@ -93,16 +93,35 @@ class ArtifactResolver:
         seed: Optional[int] = None,
         ckpt_source: Literal["wp03", "wp02"] = "wp03",
     ) -> Path:
-        """Xác định đường dẫn chuẩn tới tệp checkpoint toàn cục hoặc theo từng trạm."""
+        """
+        Xác định đường dẫn chuẩn tới tệp checkpoint toàn cục hoặc theo từng trạm.
+
+        Với checkpoint theo trạm (`station is not None`):
+        - Nếu truyền tường minh `seed`: ưu tiên `{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed}_finetuned.pt`,
+          fallback sang tệp legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt` khi chỉ có tệp legacy.
+        - Nếu `seed is None`: ưu tiên `{m}_{ckpt_source}_{mode}_H{horizon}_seed42_finetuned.pt` nếu tệp tồn tại
+          trên đĩa, ngược lại trả về đường dẫn legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt`.
+        """
         m = model_name.strip().lower()
         if station:
-            return (
-                self.output_dir
-                / "checkpoints"
-                / "stations"
-                / station
-                / f"{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt"
+            station_dir = self.output_dir / "checkpoints" / "stations" / station
+            legacy_path = (
+                station_dir / f"{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt"
             )
+            if seed is not None:
+                seeded_path = (
+                    station_dir
+                    / f"{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+                )
+                if seeded_path.exists() or not legacy_path.exists():
+                    return seeded_path
+                return legacy_path
+            default_seeded_path = (
+                station_dir / f"{m}_{ckpt_source}_{mode}_H{horizon}_seed42_finetuned.pt"
+            )
+            if default_seeded_path.exists():
+                return default_seeded_path
+            return legacy_path
         if ckpt_source == "wp02":
             seed_val = seed if seed is not None else 42
             return (

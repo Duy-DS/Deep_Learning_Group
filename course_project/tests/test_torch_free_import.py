@@ -443,7 +443,7 @@ def test_pytorch_engine_strict_loads_real_checkpoints_and_deterministic_informer
         with torch.no_grad():
             y1 = model(x_tensor)
             y2 = model(x_tensor)
-        assert tuple(y1.shape) == (1, 24)
+        assert tuple(y1.shape) in {(1, 24), (1, 24, 1)}
         assert bool(torch.isfinite(y1).all())
         assert float(torch.max(torch.abs(y1 - y2)).item()) == 0.0
 
@@ -471,7 +471,7 @@ def test_pytorch_engine_strict_loads_real_checkpoints_and_deterministic_informer
         with torch.no_grad():
             out1 = inf_model(x_tensor)
             out2 = inf_model(x_tensor)
-        assert tuple(out1.shape) == (1, 24)
+        assert tuple(out1.shape) in {(1, 24), (1, 24, 1)}
         assert bool(torch.isfinite(out1).all())
         assert float(torch.max(torch.abs(out1 - out2)).item()) == 0.0
 
@@ -497,3 +497,263 @@ def test_pytorch_engine_strict_loads_real_checkpoints_and_deterministic_informer
             x_scaled=x_bad_out,
         )
     assert exc_info.value.error_code == "NON_FINITE_MODEL_OUTPUT"
+
+
+@pytest.mark.skipif(not HAS_TORCH, reason="Chỉ chạy kiểm thử nạp checkpoint v3 trong môi trường có PyTorch")
+def test_pytorch_loader_supports_v3_model_kwargs_and_non_wrapped_checkpoint(
+    tmp_path: Path,
+) -> None:
+    """
+    Xác minh `PyTorchCheckpointLoader.load` & `PyTorchForecastEngine._predict_raw`:
+    - Nạp `strict=True` checkpoint PatchTST v3 (`use_residual_anchor=False`, `use_revin_wrapper=False`,
+      `model_kwargs` chuẩn và tùy biến `patch_len/stride/e_layers/d_model/d_ff`).
+    - Nạp `strict=True` checkpoint Informer v3 (`encoder_norm`, `decoder_norm`, `horizon_queries`,
+      `model_kwargs` tùy biến) với cả hai adapter `FullKeyEq4ProbSparse` và `FixedIndexProbSparse`.
+    - Tương thích ngược checkpoint v1 (`use_residual_anchor=True` suy diễn từ `res_scale`/`station_bias`)
+      và checkpoint bật `use_revin_wrapper=True`.
+    - `PyTorchForecastEngine._predict_raw` chuẩn hóa tensor đầu ra `(B, H, 1)` về `(B, H)` thống nhất
+      với `OnnxForecastEngine`.
+    """
+    import torch
+    from training_loop import build_model
+    from src.app.pytorch_engine import (
+        FixedIndexProbSparseAttention,
+        FullKeyEq4ProbSparseAttention,
+        PyTorchForecastEngine,
+        load_serving_pytorch_model,
+    )
+
+    torch.manual_seed(42)
+    x_tensor = torch.linspace(-1.0, 1.0, steps=1 * 96 * 31, dtype=torch.float32).reshape(
+        1, 96, 31
+    )
+
+    # 1. PatchTST v3 chuẩn cấu hình default.yaml (không bọc ResidualAnchor / RevIN)
+    default_v3_kwargs: Dict[str, Any] = {
+        "patch_len": 12,
+        "stride": 6,
+        "e_layers": 3,
+        "use_revin": False,
+    }
+    patchtst_v3 = build_model(
+        "patchtst",
+        96,
+        24,
+        31,
+        torch.device("cpu"),
+        dropout=0.30,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=False,
+        model_kwargs=default_v3_kwargs,
+    ).eval()
+    patchtst_v3_path = tmp_path / "patchtst_multivariate_H24_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": patchtst_v3.state_dict(),
+            "model_name": "patchtst",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": 31,
+            "dropout": 0.30,
+            "use_wrappers": True,
+            "use_residual_anchor": False,
+            "use_revin_wrapper": False,
+            "model_kwargs": default_v3_kwargs,
+        },
+        patchtst_v3_path,
+    )
+    loaded_pt, loaded_meta = load_serving_pytorch_model(patchtst_v3_path)
+    assert loaded_meta["use_residual_anchor"] is False
+    assert loaded_meta["use_revin_wrapper"] is False
+    assert loaded_meta["model_kwargs"] == default_v3_kwargs
+    with torch.no_grad():
+        y_orig = patchtst_v3(x_tensor)
+        y_loaded = loaded_pt(x_tensor)
+    assert bool(torch.isfinite(y_loaded).all())
+    assert torch.allclose(y_loaded, y_orig, atol=1e-6)
+
+    # 2. PatchTST v3 với model_kwargs khác mặc định (bắt buộc truyền model_kwargs vào build_model)
+    custom_patchtst_kwargs: Dict[str, Any] = {
+        "patch_len": 16,
+        "stride": 8,
+        "e_layers": 2,
+        "d_model": 64,
+        "n_heads": 4,
+        "d_ff": 128,
+        "use_revin": False,
+    }
+    patchtst_custom = build_model(
+        "patchtst",
+        96,
+        24,
+        31,
+        torch.device("cpu"),
+        dropout=0.25,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=False,
+        model_kwargs=custom_patchtst_kwargs,
+    ).eval()
+    patchtst_custom_path = tmp_path / "patchtst_custom_multivariate_H24_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": patchtst_custom.state_dict(),
+            "model_name": "patchtst",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": 31,
+            "dropout": 0.25,
+            "use_wrappers": True,
+            "use_residual_anchor": False,
+            "use_revin_wrapper": False,
+            "model_kwargs": custom_patchtst_kwargs,
+        },
+        patchtst_custom_path,
+    )
+    loaded_custom, _ = load_serving_pytorch_model(patchtst_custom_path)
+    with torch.no_grad():
+        assert torch.allclose(loaded_custom(x_tensor), patchtst_custom(x_tensor), atol=1e-6)
+
+    # 3. Informer v3 (có horizon_queries, encoder_norm, decoder_norm) với model_kwargs tùy biến
+    custom_inf_kwargs: Dict[str, Any] = {
+        "d_model": 64,
+        "n_heads": 4,
+        "e_layers": 2,
+        "d_layers": 1,
+        "d_ff": 128,
+        "factor": 5,
+        "label_len": 48,
+        "use_revin_wrapper": False,
+    }
+    inf_v3 = build_model(
+        "informer",
+        96,
+        24,
+        31,
+        torch.device("cpu"),
+        dropout=0.25,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=False,
+        model_kwargs=custom_inf_kwargs,
+    ).eval()
+    inf_v3_path = tmp_path / "informer_multivariate_H24_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": inf_v3.state_dict(),
+            "model_name": "informer",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": 31,
+            "dropout": 0.25,
+            "use_wrappers": True,
+            "use_residual_anchor": False,
+            "use_revin_wrapper": False,
+            "model_kwargs": custom_inf_kwargs,
+        },
+        inf_v3_path,
+    )
+    loaded_inf_eq4, _ = load_serving_pytorch_model(
+        inf_v3_path, informer_adapter="FullKeyEq4ProbSparse"
+    )
+    assert hasattr(loaded_inf_eq4, "horizon_queries")
+    assert hasattr(loaded_inf_eq4, "encoder_norm")
+    assert hasattr(loaded_inf_eq4, "decoder_norm")
+    assert any(isinstance(m, FullKeyEq4ProbSparseAttention) for m in loaded_inf_eq4.modules())
+    with torch.no_grad():
+        assert torch.allclose(loaded_inf_eq4(x_tensor), inf_v3(x_tensor), atol=1e-6)
+
+    loaded_inf_fixed, _ = load_serving_pytorch_model(
+        inf_v3_path, informer_adapter="FixedIndexProbSparse"
+    )
+    assert any(isinstance(m, FixedIndexProbSparseAttention) for m in loaded_inf_fixed.modules())
+    with torch.no_grad():
+        y_fix1 = loaded_inf_fixed(x_tensor)
+        y_fix2 = loaded_inf_fixed(x_tensor)
+    assert bool(torch.isfinite(y_fix1).all())
+    assert float(torch.max(torch.abs(y_fix1 - y_fix2)).item()) == 0.0
+
+    # 4. Tương thích ngược v1 (ResidualAnchorWrapper suy diễn từ res_scale/station_bias) & RevIN wrapper
+    legacy_dlinear = build_model(
+        "dlinear",
+        96,
+        24,
+        31,
+        torch.device("cpu"),
+        use_wrappers=True,
+        use_residual_anchor=True,
+    ).eval()
+    legacy_path = tmp_path / "dlinear_multivariate_H24_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": legacy_dlinear.state_dict(),
+            "model_name": "dlinear",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": 31,
+            "use_wrappers": True,
+        },
+        legacy_path,
+    )
+    loaded_legacy, legacy_meta = load_serving_pytorch_model(legacy_path)
+    assert legacy_meta["use_residual_anchor"] is True
+    with torch.no_grad():
+        assert torch.allclose(loaded_legacy(x_tensor), legacy_dlinear(x_tensor), atol=1e-6)
+
+    revin_lstm = build_model(
+        "lstm",
+        96,
+        24,
+        31,
+        torch.device("cpu"),
+        dropout=0.35,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=True,
+    ).eval()
+    revin_lstm_path = tmp_path / "lstm_multivariate_H24_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": revin_lstm.state_dict(),
+            "model_name": "lstm",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": 31,
+            "dropout": 0.35,
+            "use_wrappers": True,
+            "use_residual_anchor": False,
+            "use_revin_wrapper": True,
+        },
+        revin_lstm_path,
+    )
+    loaded_revin_lstm, revin_meta = load_serving_pytorch_model(revin_lstm_path)
+    assert revin_meta["use_revin_wrapper"] is True
+    with torch.no_grad():
+        assert torch.allclose(loaded_revin_lstm(x_tensor), revin_lstm(x_tensor), atol=1e-6)
+
+    # 5. PyTorchForecastEngine._predict_raw chuẩn hóa (B, H, 1) -> (B, H)
+    pt_registry = _build_synthetic_registry(tmp_path / "engine_reg", engine_mode="pytorch")
+    pt_engine = PyTorchForecastEngine(registry=pt_registry)
+    x_np = x_tensor.numpy()
+    raw_pred = pt_engine._predict_raw(loaded_pt, x_np, horizon=24)
+    assert raw_pred.shape == (1, 24)
+    assert np.allclose(raw_pred, y_orig.numpy().reshape(1, 24), atol=1e-6)
+
+    pt_engine._cache["patchtst_multivariate_H24_pretrained"] = (loaded_pt, loaded_meta)
+    exec_res = pt_engine.predict(
+        model="patchtst",
+        mode="multivariate",
+        horizon=24,
+        variant="pretrained",
+        station=None,
+        x_scaled=x_np[0],
+    )
+    assert exec_res.values_z.shape == (24,)
+    assert len(exec_res.values_ugm3) == 24
+    assert np.allclose(exec_res.values_z, y_orig.numpy().reshape(24), atol=1e-6)

@@ -332,6 +332,24 @@ class ObservatoryAssetBuilder:
             self._scalers = self.registry.load_scalers()
         return self._scalers
 
+    def _resolve_station_checkpoint_path(
+        self,
+        station: str,
+        model: str,
+        mode: str = "multivariate",
+        horizon: int = 24,
+        seed: int = 42,
+    ) -> Path:
+        """
+        Phân giải đường dẫn checkpoint fine-tune theo trạm:
+        ưu tiên `<model>_wp03_<mode>_H<H>_seed<seed>_finetuned.pt` (v3) nếu tồn tại trên đĩa,
+        ngược lại fallback về `<model>_wp03_<mode>_H<H>_finetuned.pt` (legacy).
+        """
+        st_dir = self.config.station_ckpt_dir / station
+        seeded_path = st_dir / f"{model}_wp03_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+        legacy_path = st_dir / f"{model}_wp03_{mode}_H{horizon}_finetuned.pt"
+        return seeded_path if seeded_path.exists() else legacy_path
+
     def list_canonical_checkpoint_specs(self) -> List[CanonicalCheckpointSpec]:
         """
         Liệt kê danh mục chuẩn gồm đúng 68 checkpoint phục vụ:
@@ -341,7 +359,6 @@ class ObservatoryAssetBuilder:
         """
         specs: List[CanonicalCheckpointSpec] = []
         global_dir = self.config.global_ckpt_dir
-        station_dir = self.config.station_ckpt_dir
 
         for model in ObservatoryConfig.SUPPORTED_MODELS:
             for horizon in ObservatoryConfig.HORIZONS:
@@ -393,10 +410,12 @@ class ObservatoryAssetBuilder:
                     variant="finetuned",
                     station=station,
                 )
-                pt_path = (
-                    station_dir
-                    / station
-                    / f"{model}_wp03_multivariate_H24_finetuned.pt"
+                pt_path = self._resolve_station_checkpoint_path(
+                    station=station,
+                    model=model,
+                    mode="multivariate",
+                    horizon=24,
+                    seed=42,
                 )
                 specs.append(
                     CanonicalCheckpointSpec(
@@ -816,7 +835,9 @@ class ObservatoryAssetBuilder:
             for seed_val in self.ORIG_SEEDS:
                 torch.manual_seed(int(seed_val))
                 with torch.no_grad():
-                    y_pred_k = orig_model(x_tensor).detach().cpu().numpy()
+                    y_pred_k = (
+                        orig_model(x_tensor).detach().cpu().numpy().reshape(y_true.shape)
+                    )
                 mse_k = float(np.mean((y_pred_k - y_true) ** 2))
                 orig_mses.append(mse_k)
                 orig_preds_list.append(y_pred_k)
@@ -831,7 +852,7 @@ class ObservatoryAssetBuilder:
                 spec.pt_path, informer_adapter="FixedIndexProbSparse"
             )
             with torch.no_grad():
-                y_a = model_a(x_tensor).detach().cpu().numpy()
+                y_a = model_a(x_tensor).detach().cpu().numpy().reshape(y_true.shape)
             del model_a
 
             mse_a = float(np.mean((y_a - y_true) ** 2))
@@ -848,7 +869,7 @@ class ObservatoryAssetBuilder:
                 spec.pt_path, informer_adapter="FullKeyEq4ProbSparse"
             )
             with torch.no_grad():
-                y_b = model_b(x_tensor).detach().cpu().numpy()
+                y_b = model_b(x_tensor).detach().cpu().numpy().reshape(y_true.shape)
             del model_b
 
             mse_b = float(np.mean((y_b - y_true) ** 2))
@@ -1008,24 +1029,47 @@ class ObservatoryAssetBuilder:
         x_t = torch.from_numpy(x_np)
 
         class _EncoderWrapper(nn.Module):
+            """Vỏ bọc khối Encoder Informer tương thích cả kiến trúc v1, v2 (`conv_layers`) và v3 (`encoder_norm`)."""
+
             def __init__(self, inf_core: nn.Module) -> None:
                 super().__init__()
                 self.enc_embedding = inf_core.enc_embedding
                 self.encoder_layers = inf_core.encoder_layers
+                self.conv_layers = getattr(inf_core, "conv_layers", None)
+                self.encoder_norm = getattr(inf_core, "encoder_norm", None)
 
             def forward(self, x: torch.Tensor) -> torch.Tensor:
                 out = self.enc_embedding(x)
-                for layer in self.encoder_layers:
-                    out = layer(out)
+                if self.conv_layers is not None and len(self.conv_layers) > 0:
+                    for idx, layer in enumerate(self.encoder_layers):
+                        out = layer(out)
+                        if idx < len(self.conv_layers):
+                            out = self.conv_layers[idx](out)
+                else:
+                    for layer in self.encoder_layers:
+                        out = layer(out)
+                if self.encoder_norm is not None:
+                    out = self.encoder_norm(out)
                 return out
 
         class _DecoderWrapper(nn.Module):
+            """Vỏ bọc khối Decoder Informer tương thích cả kiến trúc v1, v2 và v3 (`horizon_queries`, `dec_causal_mask`, `decoder_norm`)."""
+
             def __init__(self, inf_core: nn.Module) -> None:
                 super().__init__()
                 self.label_len = int(inf_core.label_len)
                 self.horizon = int(inf_core.horizon)
                 self.dec_embedding = inf_core.dec_embedding
                 self.decoder_layers = inf_core.decoder_layers
+                self.decoder_norm = getattr(inf_core, "decoder_norm", None)
+                self.horizon_queries = getattr(inf_core, "horizon_queries", None)
+                dec_causal_mask = getattr(inf_core, "dec_causal_mask", None)
+                if dec_causal_mask is not None:
+                    self.register_buffer(
+                        "dec_causal_mask", dec_causal_mask, persistent=False
+                    )
+                else:
+                    self.dec_causal_mask = None
                 self.projection = inf_core.projection
 
             def forward(self, x: torch.Tensor, enc_out: torch.Tensor) -> torch.Tensor:
@@ -1036,10 +1080,28 @@ class ObservatoryAssetBuilder:
                 )
                 dec_inp = torch.cat([dec_token, dec_zeros], dim=1)
                 dec_out = self.dec_embedding(dec_inp)
+                if self.horizon_queries is not None:
+                    dec_out = torch.cat(
+                        [
+                            dec_out[:, : self.label_len, :],
+                            dec_out[:, self.label_len :, :] + self.horizon_queries,
+                        ],
+                        dim=1,
+                    )
+                tgt_mask = (
+                    self.dec_causal_mask.to(dtype=dec_out.dtype, device=dec_out.device)
+                    if self.dec_causal_mask is not None
+                    else None
+                )
                 for layer in self.decoder_layers:
-                    dec_out = layer(dec_out, enc_out)
-                preds = self.projection(dec_out)
-                return preds[:, -self.horizon :, :].squeeze(-1)
+                    if tgt_mask is not None:
+                        dec_out = layer(dec_out, enc_out, tgt_mask=tgt_mask)
+                    else:
+                        dec_out = layer(dec_out, enc_out)
+                if self.decoder_norm is not None:
+                    dec_out = self.decoder_norm(dec_out)
+                preds = self.projection(dec_out[:, -self.horizon :, :])
+                return preds.squeeze(-1)
 
         results: Dict[str, Dict[str, float]] = {}
         sess_opts = OnnxForecastEngine._build_session_options()
@@ -1054,7 +1116,14 @@ class ObservatoryAssetBuilder:
                 full_model, _ = load_serving_pytorch_model(
                     ckpt_path, informer_adapter=adapter_name
                 )
-                inf_core = full_model.model.backbone
+                inf_core: nn.Module = full_model
+                while True:
+                    next_core = getattr(inf_core, "model", None)
+                    if next_core is None:
+                        next_core = getattr(inf_core, "backbone", None)
+                    if not isinstance(next_core, nn.Module):
+                        break
+                    inf_core = next_core
                 InformerDeterministicPatcher.patch(inf_core, adapter_name=adapter_name)
 
                 enc_mod = _EncoderWrapper(inf_core).eval()

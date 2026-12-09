@@ -430,11 +430,21 @@ def test_informer_encoder_and_decoder_separate_onnx_export_all_horizons() -> Non
             super().__init__()
             self.enc_embedding = inf_backbone.enc_embedding
             self.encoder_layers = inf_backbone.encoder_layers
+            self.conv_layers = getattr(inf_backbone, "conv_layers", None)
+            self.encoder_norm = getattr(inf_backbone, "encoder_norm", None)
 
         def forward(self, x: torch.Tensor) -> torch.Tensor:
             enc_out = self.enc_embedding(x)
-            for layer in self.encoder_layers:
-                enc_out = layer(enc_out)
+            if self.conv_layers is not None and len(self.conv_layers) > 0:
+                for idx, layer in enumerate(self.encoder_layers):
+                    enc_out = layer(enc_out)
+                    if idx < len(self.conv_layers):
+                        enc_out = self.conv_layers[idx](enc_out)
+            else:
+                for layer in self.encoder_layers:
+                    enc_out = layer(enc_out)
+            if self.encoder_norm is not None:
+                enc_out = self.encoder_norm(enc_out)
             return enc_out
 
     class _DecoderSubmodule(nn.Module):
@@ -444,6 +454,13 @@ def test_informer_encoder_and_decoder_separate_onnx_export_all_horizons() -> Non
             self.horizon = int(inf_backbone.horizon)
             self.dec_embedding = inf_backbone.dec_embedding
             self.decoder_layers = inf_backbone.decoder_layers
+            self.decoder_norm = getattr(inf_backbone, "decoder_norm", None)
+            self.horizon_queries = getattr(inf_backbone, "horizon_queries", None)
+            dec_causal_mask = getattr(inf_backbone, "dec_causal_mask", None)
+            if dec_causal_mask is not None:
+                self.register_buffer("dec_causal_mask", dec_causal_mask, persistent=False)
+            else:
+                self.dec_causal_mask = None
             self.projection = inf_backbone.projection
 
         def forward(self, x: torch.Tensor, enc_out: torch.Tensor) -> torch.Tensor:
@@ -452,10 +469,28 @@ def test_informer_encoder_and_decoder_separate_onnx_export_all_horizons() -> Non
             dec_inp_zeros = torch.zeros(bsz, self.horizon, d_feat, device=x.device, dtype=x.dtype)
             dec_inp = torch.cat([dec_inp_token, dec_inp_zeros], dim=1)
             dec_out = self.dec_embedding(dec_inp)
+            if self.horizon_queries is not None:
+                dec_out = torch.cat(
+                    [
+                        dec_out[:, : self.label_len, :],
+                        dec_out[:, self.label_len :, :] + self.horizon_queries,
+                    ],
+                    dim=1,
+                )
+            tgt_mask = (
+                self.dec_causal_mask.to(dtype=dec_out.dtype, device=dec_out.device)
+                if self.dec_causal_mask is not None
+                else None
+            )
             for layer in self.decoder_layers:
-                dec_out = layer(dec_out, enc_out)
-            preds = self.projection(dec_out)
-            return preds[:, -self.horizon :, :].squeeze(-1)
+                if tgt_mask is not None:
+                    dec_out = layer(dec_out, enc_out, tgt_mask=tgt_mask)
+                else:
+                    dec_out = layer(dec_out, enc_out)
+            if self.decoder_norm is not None:
+                dec_out = self.decoder_norm(dec_out)
+            preds = self.projection(dec_out[:, -self.horizon :, :])
+            return preds.squeeze(-1)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
@@ -464,8 +499,15 @@ def test_informer_encoder_and_decoder_separate_onnx_export_all_horizons() -> Non
             assert ckpt_path.exists()
             full_model, _ = load_serving_pytorch_model(ckpt_path, informer_adapter=adapter_name)
 
-            # Trích xuất lõi InformerModel bên trong ResidualAnchorWrapper -> RevINModelWrapper
-            inf_core = full_model.model.backbone
+            # Trích xuất lõi InformerModel (hỗ trợ cả bản v2/v3 không bọc lẫn bản legacy có wrapper)
+            inf_core: nn.Module = full_model
+            while True:
+                next_core = getattr(inf_core, "model", None)
+                if next_core is None:
+                    next_core = getattr(inf_core, "backbone", None)
+                if not isinstance(next_core, nn.Module):
+                    break
+                inf_core = next_core
             InformerDeterministicPatcher.patch(inf_core, adapter_name=adapter_name)
 
             enc_mod = _EncoderSubmodule(inf_core).eval()
@@ -566,3 +608,146 @@ def test_live_web_cache_and_v3_xai_interactive_reconstruction() -> None:
     assert summary.reconstruction_provenance is not None
     assert summary.reconstruction_provenance.is_reconstructed is True
     assert summary.reconstruction_provenance.aggregate_30_vs_archived_json_max_abs_diff < 1e-3
+
+
+def test_informer_v3_separate_encoder_decoder_onnx_export_and_station_seed42_spec(
+    tmp_path: Path,
+) -> None:
+    """
+    Kiểm thử cô lập không cần 68 checkpoint thật:
+    1. `ObservatoryAssetBuilder.list_canonical_checkpoint_specs()` ưu tiên `_seed42_finetuned.pt`
+       khi có trên đĩa và fallback về `_finetuned.pt` legacy khi chỉ có tệp legacy.
+    2. `ObservatoryAssetBuilder.verify_informer_encoder_decoder_separate_parity` (và xuất ONNX
+       `opset=17` toàn mô hình) hoạt động chính xác với `InformerModel` v3 không bọc wrapper
+       (`encoder_norm`, `decoder_norm`, `horizon_queries`, `dec_causal_mask`) trên cả 4 tầm H
+       với sai số PyTorch <-> ONNX < 1e-4 và lặp lại == 0.0.
+    """
+    from training_loop import build_model
+
+    # 1. Kiểm tra phân giải đường dẫn checkpoint trạm _seed42_finetuned.pt vs legacy
+    station_dir = tmp_path / "outputs" / "checkpoints" / "stations" / "Dongsi"
+    station_dir.mkdir(parents=True, exist_ok=True)
+    seed42_path = station_dir / "patchtst_wp03_multivariate_H24_seed42_finetuned.pt"
+    legacy_path = station_dir / "patchtst_wp03_multivariate_H24_finetuned.pt"
+    seed42_path.write_bytes(b"seed42")
+    legacy_path.write_bytes(b"legacy")
+
+    cfg = ObservatoryConfig(course_project_dir=tmp_path)
+    builder = ObservatoryAssetBuilder(config=cfg)
+    specs_with_seed42 = {
+        s.model_key: s.pt_path for s in builder.list_canonical_checkpoint_specs()
+    }
+    dongsi_key = ObservatoryConfig.make_model_key(
+        "patchtst", "multivariate", 24, "finetuned", "Dongsi"
+    )
+    assert specs_with_seed42[dongsi_key] == seed42_path
+
+    seed42_path.unlink()
+    specs_legacy_only = {
+        s.model_key: s.pt_path for s in builder.list_canonical_checkpoint_specs()
+    }
+    assert specs_legacy_only[dongsi_key] == legacy_path
+
+    # 2. Tạo 4 checkpoint Informer v3 tổng hợp (không bọc wrapper) cho H ∈ {24, 48, 96, 192}
+    global_dir = tmp_path / "outputs" / "checkpoints" / "global"
+    global_dir.mkdir(parents=True, exist_ok=True)
+    v3_inf_kwargs: Dict[str, Any] = {
+        "d_model": 32,
+        "n_heads": 4,
+        "e_layers": 2,
+        "d_layers": 1,
+        "d_ff": 64,
+        "factor": 5,
+        "label_len": 48,
+        "use_revin_wrapper": False,
+    }
+    torch.manual_seed(42)
+    for h in ObservatoryConfig.HORIZONS:
+        inf_v3 = build_model(
+            model_name="informer",
+            lookback=96,
+            horizon=h,
+            in_features=31,
+            device=torch.device("cpu"),
+            dropout=0.25,
+            use_wrappers=True,
+            use_residual_anchor=False,
+            use_revin_wrapper=False,
+            model_kwargs=v3_inf_kwargs,
+        ).eval()
+        torch.save(
+            {
+                "model_state_dict": inf_v3.state_dict(),
+                "model_name": "informer",
+                "mode": "multivariate",
+                "horizon": h,
+                "lookback": 96,
+                "in_features": 31,
+                "dropout": 0.25,
+                "use_wrappers": True,
+                "use_residual_anchor": False,
+                "use_revin_wrapper": False,
+                "model_kwargs": v3_inf_kwargs,
+            },
+            global_dir / f"informer_multivariate_H{h}_pretrained.pt",
+        )
+
+    # Dùng profile tổng hợp thay vì đọc dev.csv để cô lập kiểm thử
+    x_np = np.linspace(-1.0, 1.2, num=1 * 96 * 31, dtype=np.float32).reshape(1, 96, 31)
+    builder.build_three_parity_profiles = lambda: (  # type: ignore[method-assign]
+        {"dev_normal": x_np},
+        {"dev_normal": x_np[:, :, :1]},
+    )
+
+    enc_dec_results = builder.verify_informer_encoder_decoder_separate_parity(
+        adapter_name="FullKeyEq4ProbSparse"
+    )
+    assert set(enc_dec_results.keys()) == {"H24", "H48", "H96", "H192"}
+    for h_key, metrics in enc_dec_results.items():
+        assert metrics["encoder_max_abs_z_diff"] < 1e-4, f"{h_key} enc diff quá lớn"
+        assert metrics["decoder_max_abs_z_diff"] < 1e-4, f"{h_key} dec diff quá lớn"
+        assert metrics["encoder_repeat_diff"] == 0.0
+        assert metrics["decoder_repeat_diff"] == 0.0
+
+    # 3. Xác minh xuất ONNX opset=17 toàn mô hình cho cả Informer v3 và PatchTST v3
+    patchtst_v3 = build_model(
+        model_name="patchtst",
+        lookback=96,
+        horizon=24,
+        in_features=31,
+        device=torch.device("cpu"),
+        dropout=0.30,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=False,
+        model_kwargs={"patch_len": 12, "stride": 6, "e_layers": 2, "d_model": 32, "d_ff": 64, "use_revin": False},
+    ).eval()
+    inf_h24, _ = load_serving_pytorch_model(
+        global_dir / "informer_multivariate_H24_pretrained.pt",
+        informer_adapter="FullKeyEq4ProbSparse",
+    )
+    x_t = torch.from_numpy(x_np)
+    sess_opts = OnnxForecastEngine._build_session_options()
+    for name, pt_mod in (("informer_v3", inf_h24), ("patchtst_v3", patchtst_v3)):
+        onnx_out = tmp_path / f"{name}.onnx"
+        torch.onnx.export(
+            pt_mod,
+            (x_t,),
+            str(onnx_out),
+            opset_version=17,
+            input_names=["input"],
+            output_names=["output"],
+            do_constant_folding=True,
+            dynamo=False,
+        )
+        sess = ort.InferenceSession(
+            str(onnx_out),
+            sess_options=sess_opts,
+            providers=["CPUExecutionProvider"],
+        )
+        with torch.no_grad():
+            y_pt = pt_mod(x_t).detach().cpu().numpy().reshape(-1)
+        y_ort = sess.run(None, {"input": x_np})[0].reshape(-1)
+        assert y_pt.shape == (24,)
+        assert y_ort.shape == (24,)
+        assert float(np.max(np.abs(y_pt - y_ort))) < 1e-4

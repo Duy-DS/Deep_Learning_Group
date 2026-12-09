@@ -506,22 +506,32 @@ class AssetRegistry:
         horizon = entry.get("horizon", 24)
         variant = str(entry.get("variant", "pretrained")).strip().lower()
         station = entry.get("station")
+        seed = entry.get("seed")
+        seed_val = int(seed) if seed is not None else 42
 
         if model:
             if variant == "finetuned" and station:
+                station_dir = paths.station_ckpt_dir / str(station)
                 candidates.append(
-                    paths.station_ckpt_dir
-                    / str(station)
-                    / f"{model}_wp03_{mode}_H{horizon}_finetuned.pt"
+                    station_dir / f"{model}_wp03_{mode}_H{horizon}_seed{seed_val}_finetuned.pt"
+                )
+                if seed_val != 42:
+                    candidates.append(
+                        station_dir / f"{model}_wp03_{mode}_H{horizon}_seed42_finetuned.pt"
+                    )
+                candidates.append(
+                    station_dir / f"{model}_wp03_{mode}_H{horizon}_finetuned.pt"
                 )
                 candidates.append(
-                    paths.station_ckpt_dir
-                    / str(station)
-                    / f"{model}_{mode}_H{horizon}_finetuned.pt"
+                    station_dir / f"{model}_{mode}_H{horizon}_finetuned.pt"
                 )
             else:
                 candidates.append(
                     paths.global_ckpt_dir / f"{model}_{mode}_H{horizon}_pretrained.pt"
+                )
+                candidates.append(
+                    paths.global_ckpt_dir
+                    / f"{model}_{mode}_H{horizon}_seed{seed_val}_pretrained.pt"
                 )
 
         for cand in candidates:
@@ -896,8 +906,15 @@ class AssetRegistry:
         horizon: int,
         variant: str,
         station: Optional[str] = None,
+        seed: int = 42,
     ) -> Path:
-        """Trả về đường dẫn tệp `.pt` cho chế độ fallback PyTorch (Cấp 2)."""
+        """
+        Trả về đường dẫn tệp `.pt` cho chế độ fallback PyTorch (Cấp 2).
+
+        Với checkpoint fine-tune theo trạm, ưu tiên định dạng v3 có hậu tố
+        `_seed<seed>_finetuned.pt` (mặc định `seed=42`) trước khi fallback sang
+        `_wp03_<mode>_H<H>_finetuned.pt` và `_<mode>_H<H>_finetuned.pt`.
+        """
         station_arg = station if str(variant).strip().lower() == "finetuned" else None
         model_key = ObservatoryConfig.make_model_key(
             model=model,
@@ -914,12 +931,18 @@ class AssetRegistry:
             "horizon": horizon,
             "variant": variant,
             "station": station_arg,
+            "seed": seed,
         }
-        entry = (
-            models_map.get(model_key, default_entry)
-            if exists and parse_err is None
+        manifest_entry = (
+            models_map.get(model_key) if exists and parse_err is None else None
+        )
+        entry: Dict[str, Any] = (
+            {**default_entry, **manifest_entry}
+            if isinstance(manifest_entry, dict)
             else default_entry
         )
+        if seed != 42 or "seed" not in entry:
+            entry["seed"] = seed
         pt_file = self._locate_pt_file(paths, model_key, entry)
         if pt_file is None:
             raise FileNotFoundError(f"Không tìm thấy checkpoint PyTorch cho khóa: {model_key}")
