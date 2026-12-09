@@ -571,7 +571,7 @@ class XAIReconstructionProvenance(BaseModel):
     seed: int = Field(default=42, description="Seed cố định khi lấy mẫu cửa sổ tái lập.")
     stride: int = Field(default=12, description="Bước trượt cửa sổ khi trích mẫu IG.")
     num_samples: int = Field(default=30, description="Số lượng mẫu Smog Spike tổng hợp.")
-    n_steps: int = Field(default=40, description="Số bước tích phân Riemann trong Integrated Gradients.")
+    n_steps: int = Field(default=30, description="Số bước tích phân Riemann trong Integrated Gradients.")
     sample_idx: int = Field(default=0, description="Chỉ số mẫu được trích xuất ma trận [15, 96].")
     sample_station: str = Field(description="Tên trạm của mẫu sample_idx=0.")
     window_start_iso: str = Field(description="Mốc bắt đầu cửa sổ 96h của mẫu sample_idx=0.")
@@ -593,6 +593,10 @@ class XAIReconstructionProvenance(BaseModel):
     vmax_p98: float = Field(
         default=0.0, description="Ngưỡng phân vị 98% biên độ tuyệt đối dùng chuẩn hóa thang màu RdBu_r."
     )
+    input_scaled: bool = Field(
+        default=False,
+        description="True nếu tensor đầu vào tái lập IG đã qua chuẩn hóa StandardScaler (v3/v2).",
+    )
     serialization_self_check_max_diff: float = Field(
         default=0.0,
         description="Sai khác cực đại khi kiểm tra tuần tự hóa JSON của chính lượt tái lập (== 0.0).",
@@ -600,6 +604,14 @@ class XAIReconstructionProvenance(BaseModel):
     aggregate_30_vs_archived_json_max_abs_diff: float = Field(
         default=0.0,
         description="Sai khác tuyệt đối cực đại mức tổng hợp 30 mẫu so với JSON lưu trữ WP04 (< 1e-3).",
+    )
+    parity_passed: bool = Field(
+        default=True,
+        description="True nếu sai khác tổng hợp 30 mẫu IG so với JSON lưu trữ đạt ngưỡng < 1e-3.",
+    )
+    provenance_mismatch_reason: Optional[str] = Field(
+        default=None,
+        description="Nguyên nhân sai khác provenance khi parity_passed == False (ví dụ JSON v2 vs checkpoint v3).",
     )
 
 

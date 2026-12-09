@@ -9,7 +9,7 @@ Kiểm thử tự động đóng các phát hiện Codex P2-02, P2-03 và P2-04:
   `outputs/checkpoints/*`, `outputs/extracted_backup_*/`, `output_train.log`, `.env`/`.env.*`
   (ngoại trừ `.env.example`) và `.dvc/config.local`; kiểm tra sạch toàn bộ cây tracked
   (`git ls-files -z`, loại trừ `.gitkeep`) và kiểm tra chặt cả lịch sử commit (`base_rev..HEAD`,
-  mặc định commit dọn sạch `e00bf98` hoặc biến môi trường `V7_BASE_REV`) lẫn staged index (`--cached`)
+  mặc định commit gốc trên `main` `3c10678` hoặc biến môi trường `V7_BASE_REV`) lẫn staged index (`--cached`)
   bằng đầu ra phân tách NUL (`-z`, `--no-renames`) không bị escape bát phân trên tên tệp
   Unicode/tiếng Việt (ví dụ `course_project/data/raw/trạm.csv`), từ chối ngay khi thiếu `base_rev`.
 """
@@ -48,9 +48,9 @@ class V7GitHygieneVerifier:
     """
     Bộ kiểm định vệ sinh kho lưu trữ Git (`V7` / `P2-04`):
     1. Xác minh `.gitignore` chặn đầy đủ các đường dẫn dữ liệu/trọng số/build/cache cấm (gồm cả tên Unicode).
-    2. Quét toàn bộ cây tệp đang bị Git theo dõi (`git ls-files -z`) trong phạm vi `course_project/`
-       và `.venv` (loại trừ `.gitkeep`), bảo đảm 0 tệp vi phạm đang tồn tại trên cây tracked.
-    3. Bắt buộc đọc thành công commit gốc `base_rev` (mặc định commit dọn sạch `e00bf98` hoặc
+    2. Quét toàn bộ cây tệp đang bị Git theo dõi (`git ls-files -z`) trong phạm vi `course_project/`,
+       `.venv`, `.env`, và `.dvc/config.local` (loại trừ `.gitkeep` và `.env.example`), bảo đảm 0 tệp vi phạm đang tồn tại trên cây tracked.
+    3. Bắt buộc đọc thành công commit gốc `base_rev` (mặc định commit gốc trên `main` `3c10678` hoặc
        biến môi trường `V7_BASE_REV`; hỗ trợ tự `git fetch` nếu clone nông trên CI;
        ném `AssertionError` ngay nếu không truy xuất được lịch sử thay vì bỏ qua âm thầm).
     4. Quét cả dải lịch sử `base_rev..HEAD` lẫn staged index (`git diff --cached`) với `--no-renames -z`
@@ -58,7 +58,7 @@ class V7GitHygieneVerifier:
        tiếng Việt/Unicode hoặc khoảng trắng mà không bị Git bọc ngoặc kép hay escape bát phân.
     """
 
-    DEFAULT_BASE_REV: str = "e00bf98"
+    DEFAULT_BASE_REV: str = "3c10678"
 
     PROBE_PATHS: Sequence[str] = (
         "course_project/outputs/web_cache/review.parquet",
@@ -71,7 +71,7 @@ class V7GitHygieneVerifier:
         "course_project/model_tmp.onnx",
         "course_project/model_tmp.pt",
         "course_project/src/__pycache__/leak.pyc",
-        "course_project/outputs/extracted_backup_2026/leak.pt",
+        "course_project/outputs/extracted_backup_2026/leak.txt",
         "course_project/output_train.log",
         "course_project/outputs/checkpoints/global/scaler.joblib",
         "course_project/.env",
@@ -225,8 +225,8 @@ class V7GitHygieneVerifier:
     ) -> None:
         """
         Quét toàn bộ cây tệp đang bị Git theo dõi bằng `git ls-files -z` và khẳng định
-        không còn tệp vi phạm V7 nào trong phạm vi kiểm toán (`course_project/` và `.venv`),
-        loại trừ các tệp giữ khung thư mục `.gitkeep`.
+        không còn tệp vi phạm V7 nào trong phạm vi kiểm toán (`course_project/`, `.venv`, `.env`, `.dvc/config.local`),
+        loại trừ các tệp giữ khung thư mục `.gitkeep` và `.env.example`.
 
         Lưu ý: Các thư mục bài tập khác cùng monorepo như `BTL02/` hoặc `Tuan02/` đã tồn tại
         sẵn ở gốc `group/main` nên không bị báo giả tại bước quét cây hiện tại, trong khi
@@ -584,7 +584,7 @@ def test_p2_04_v7_gitignore_and_no_force_added_prohibited_files() -> None:
     2. Toàn bộ cây đang theo dõi (`git ls-files -z`) trong `course_project/`, `.venv`, `.env*`,
        `.dvc/config.local` sạch tuyệt đối (loại trừ `.gitkeep` và `.env.example`).
     3. Lịch sử thêm tệp (`--no-renames -z --diff-filter=A`) trên `base_rev..HEAD`
-       (mặc định `e00bf98`, hỗ trợ ghi đè qua `V7_BASE_REV`) và staged index (`--cached`)
+       (mặc định `3c10678`, hỗ trợ ghi đè qua `V7_BASE_REV`) và staged index (`--cached`)
        đọc thành công và không chứa bất kỳ tệp cấm nào (kể cả `BTL02/`).
     """
     base_rev = os.environ.get("V7_BASE_REV") or V7GitHygieneVerifier.DEFAULT_BASE_REV
@@ -671,7 +671,7 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
     prohibited_cases = [
         ("course_project/src/__pycache__/leak.pyc", b"\x00\x01pyc"),
         ("course_project/outputs/checkpoints/global/scaler.joblib", b"joblib-scaler"),
-        ("course_project/outputs/extracted_backup_2026/model.pt", b"ptdata"),
+        ("course_project/outputs/extracted_backup_2026/metadata.txt", b"backup-meta\n"),
         ("course_project/output_train.log", b"epoch 1 loss 0.5\n"),
         ("course_project/data/raw/trạm.csv", "PM2.5\n50\n".encode("utf-8")),
         ("course_project/.env", b"DAGSHUB_TOKEN=secret\n"),

@@ -97,10 +97,14 @@ class ArtifactResolver:
         Xác định đường dẫn chuẩn tới tệp checkpoint toàn cục hoặc theo từng trạm.
 
         Với checkpoint theo trạm (`station is not None`):
-        - Nếu truyền tường minh `seed`: ưu tiên `{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed}_finetuned.pt`,
-          fallback sang tệp legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt` khi chỉ có tệp legacy.
-        - Nếu `seed is None`: ưu tiên `{m}_{ckpt_source}_{mode}_H{horizon}_seed42_finetuned.pt` nếu tệp tồn tại
-          trên đĩa, ngược lại trả về đường dẫn legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt`.
+        - Nếu truyền tường minh `seed`: luôn nhắm tới `{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed}_finetuned.pt`;
+          CHỈ cho phép fallback sang tệp legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt` khi
+          `int(seed) == 42`, tệp `_seed42_finetuned.pt` chưa có trên đĩa và tệp legacy tồn tại
+          (tuyệt đối không âm thầm thay thế trọng số legacy seed-42 khi người gọi yêu cầu seed != 42).
+        - Nếu `seed is None`: trả về tệp legacy `{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt`
+          CHỈ KHI tệp legacy tồn tại trên đĩa và `{m}_{ckpt_source}_{mode}_H{horizon}_seed42_finetuned.pt`
+          chưa tồn tại; ngược lại luôn trả về đường dẫn chuẩn v3 `_seed42_finetuned.pt` để `dvc pull`
+          trên fresh clone kéo đúng artifact v3.
         """
         m = model_name.strip().lower()
         if station:
@@ -109,19 +113,20 @@ class ArtifactResolver:
                 station_dir / f"{m}_{ckpt_source}_{mode}_H{horizon}_finetuned.pt"
             )
             if seed is not None:
+                seed_int = int(seed)
                 seeded_path = (
                     station_dir
-                    / f"{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed}_finetuned.pt"
+                    / f"{m}_{ckpt_source}_{mode}_H{horizon}_seed{seed_int}_finetuned.pt"
                 )
-                if seeded_path.exists() or not legacy_path.exists():
-                    return seeded_path
-                return legacy_path
+                if seed_int == 42 and not seeded_path.exists() and legacy_path.exists():
+                    return legacy_path
+                return seeded_path
             default_seeded_path = (
                 station_dir / f"{m}_{ckpt_source}_{mode}_H{horizon}_seed42_finetuned.pt"
             )
-            if default_seeded_path.exists():
-                return default_seeded_path
-            return legacy_path
+            if legacy_path.exists() and not default_seeded_path.exists():
+                return legacy_path
+            return default_seeded_path
         if ckpt_source == "wp02":
             seed_val = seed if seed is not None else 42
             return (

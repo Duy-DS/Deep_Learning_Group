@@ -594,6 +594,82 @@ def test_artifact_resolver_invokes_dvc_pull_when_local_missing(tmp_path: Path) -
     assert bundle.source == "dvc"
 
 
+def test_artifact_resolver_station_seed42_vs_legacy_and_explicit_seed_isolation(
+    tmp_path: Path,
+) -> None:
+    """Kiểm tra phân giải đường dẫn checkpoint trạm: v3 seed42 mặc định, fallback legacy chỉ cho seed=42."""
+    output_dir = tmp_path / "outputs"
+    station_dir = output_dir / "checkpoints" / "stations" / "Dongsi"
+    resolver = ArtifactResolver(project_root=tmp_path, output_dir=output_dir)
+
+    seed42_path = station_dir / "patchtst_wp03_multivariate_H24_seed42_finetuned.pt"
+    seed1024_path = station_dir / "patchtst_wp03_multivariate_H24_seed1024_finetuned.pt"
+    legacy_path = station_dir / "patchtst_wp03_multivariate_H24_finetuned.pt"
+
+    # 1. Fresh clone (chưa có tệp nào trên đĩa): seed=None phải nhắm canonical v3 _seed42_finetuned.pt
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=None
+        )
+        == seed42_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=42
+        )
+        == seed42_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=1024
+        )
+        == seed1024_path
+    )
+
+    # 2. Chỉ có tệp legacy trên đĩa: seed=None và seed=42 fallback sang legacy; seed=1024 tuyệt đối KHÔNG fallback
+    station_dir.mkdir(parents=True, exist_ok=True)
+    legacy_path.write_bytes(b"legacy-v2")
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=None
+        )
+        == legacy_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=42
+        )
+        == legacy_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=1024
+        )
+        == seed1024_path
+    )
+
+    # 3. Khi cả seed42 và legacy đều tồn tại: seed=None và seed=42 ưu tiên seed42; seed=1024 vẫn nghiêm ngặt seed1024
+    seed42_path.write_bytes(b"v3-seed42")
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=None
+        )
+        == seed42_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=42
+        )
+        == seed42_path
+    )
+    assert (
+        resolver._resolve_checkpoint_path(
+            "patchtst", "multivariate", 24, station="Dongsi", seed=1024
+        )
+        == seed1024_path
+    )
+
+
 def test_dvc_configurator_generates_secret_safe_commands() -> None:
     cfg_s3 = MLOpsConfig(
         dagshub_owner="vytran",

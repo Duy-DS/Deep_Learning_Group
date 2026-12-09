@@ -534,8 +534,11 @@ export interface XAIReconstructionProvenance {
   aggregation: string;
   feature_names_top15: string[];
   vmax_p98: number;
+  input_scaled?: boolean;
   serialization_self_check_max_diff: number;
   aggregate_30_vs_archived_json_max_abs_diff: number;
+  parity_passed?: boolean;
+  provenance_mismatch_reason?: string | null;
 }
 
 export interface ShapGlobalPayload {

@@ -1487,10 +1487,27 @@ class ArenaMetricsRepository:
                 )
             )
 
+        summary_parts: List[str] = []
+        for s in series_list:
+            total_stations = len(s.rows)
+            if total_stations <= 0:
+                continue
+            improved_stations = sum(1 for r in s.rows if bool(r.get("improved")))
+            display_name = s.label.split(" (", maxsplit=1)[0]
+            summary_parts.append(f"{display_name} {improved_stations}/{total_stations}")
+
+        if summary_parts:
+            station_desc = (
+                "Đánh giá RQ2 chi tiết từng trạm theo CSV thực nghiệm "
+                f"(số trạm cải thiện MSE: {', '.join(summary_parts)})."
+            )
+        else:
+            station_desc = "Đánh giá RQ2 chi tiết từng trạm theo CSV thực nghiệm."
+
         return ArenaMetricGroup(
             group_key="finetune_by_station",
             title="Ma trận Cải thiện Fine-Tuning trên 12 Trạm × 4 Mô hình (H=24)",
-            description="Đánh giá RQ2 chi tiết từng trạm (PatchTST cải thiện 12/12 trạm, Informer 9/12 trạm).",
+            description=station_desc,
             split="test",
             series=series_list,
         )

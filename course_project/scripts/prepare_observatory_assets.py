@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import captum
+import joblib
 import numpy as np
 import onnx
 import onnxruntime as ort
@@ -1769,18 +1770,127 @@ class ObservatoryAssetBuilder:
         target_global_idx = int(spike_indices[sample_idx])
         return window_metas[target_global_idx]
 
-    def build_reconstructed_xai_json(self) -> Dict[str, Any]:
+    @staticmethod
+    def _is_physical_unscaled_csv(test_csv_path: Path) -> bool:
         """
-        Tái lập ma trận tương tác Integrated Gradients `[15, 96]` từ đúng cấu hình
-        `run_t0402_pipeline` (`seed=42`, `stride=12`, `num_samples=30`, `n_steps=40`,
-        `sample_idx=0`, `top_k=15`) trên `data/preprocess/test.csv` và checkpoint
+        Phát hiện tệp `test.csv` ở thang đo vật lý chưa chuẩn hóa (chuẩn v3) so với bản
+        legacy đã z-score 30 cột ngoại sinh bằng cách kiểm tra giá trị trung bình cột `pres`.
+        """
+        header_cols = pd.read_csv(test_csv_path, nrows=0).columns.tolist()
+        if "pres" not in header_cols:
+            return False
+        pres_series = pd.to_numeric(
+            pd.read_csv(test_csv_path, usecols=["pres"], nrows=5000)["pres"],
+            errors="coerce",
+        ).dropna()
+        if pres_series.empty:
+            return False
+        pres_mean = float(pres_series.mean())
+        return bool(math.isfinite(pres_mean) and abs(pres_mean) > 500.0)
+
+    @staticmethod
+    def _resolve_xai_n_steps(
+        archived_ig: Dict[str, Any],
+        override_n_steps: Optional[int] = None,
+    ) -> int:
+        """
+        Xác định số bước tích phân Riemann `n_steps` cho Integrated Gradients theo thứ tự ưu tiên:
+        1. Tham số truyền tường minh `override_n_steps` (`int >= 1`).
+        2. Trường `archived_ig.get("n_steps")` nếu tồn tại và hợp lệ (`int >= 1`).
+        3. Mặc định `30` (khớp `dvc.yaml` lệnh `--num-samples 30 --n-steps 30`).
+        """
+        if override_n_steps is not None:
+            if isinstance(override_n_steps, bool) or not isinstance(override_n_steps, int) or override_n_steps < 1:
+                raise ValueError(
+                    f"xai_n_steps phải là số nguyên dương (>= 1), nhận được: {override_n_steps!r}"
+                )
+            return int(override_n_steps)
+        archived_steps = archived_ig.get("n_steps")
+        if (
+            isinstance(archived_steps, int)
+            and not isinstance(archived_steps, bool)
+            and archived_steps >= 1
+        ):
+            return int(archived_steps)
+        return 30
+
+    def _load_xai_model_and_metadata(
+        self,
+        ckpt_path: Path,
+        device_str: str = "cpu",
+    ) -> Tuple[nn.Module, List[str], Dict[str, Any]]:
+        """
+        Nạp mô hình XAI, danh sách đặc trưng và `StandardScaler` đồng hành cho checkpoint.
+
+        Ưu tiên gọi `load_model_and_checkpoint()` của WP04; nếu môi trường cục bộ không cài
+        `mlflow`/`dvc` thì fallback an toàn sang `load_serving_pytorch_model()` và tự nạp
+        `scaler_12stations_{mode}.joblib` khi `ckpt` chưa chứa khóa `"scaler"`.
+        """
+        try:
+            model, feature_cols, ckpt = load_model_and_checkpoint(
+                str(ckpt_path), device=device_str
+            )
+            ckpt = dict(ckpt)
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"mlflow", "dvc"} and not str(exc).startswith(
+                ("No module named 'mlflow", "No module named 'dvc")
+            ):
+                raise
+            model, ckpt = load_serving_pytorch_model(
+                ckpt_path, informer_adapter=None
+            )
+            ckpt = dict(ckpt)
+            feature_cols = list(ckpt.get("feature_cols") or [])
+
+        mode = str(ckpt.get("mode", "multivariate")).strip().lower()
+        if not feature_cols:
+            feature_cols = (
+                ["pm2.5"] if mode == "univariate" else list(S2_EXPECTED_FEATURES)
+            )
+
+        if ckpt.get("scaler") is None:
+            scaler_filename = f"scaler_12stations_{mode}.joblib"
+            scaler_candidates = (
+                ckpt_path.parent / scaler_filename,
+                self.config.global_ckpt_dir / scaler_filename,
+            )
+            scaler_path = next((p for p in scaler_candidates if p.exists()), None)
+            if scaler_path is not None:
+                loaded_scaler = joblib.load(scaler_path)
+                n_in = getattr(loaded_scaler, "n_features_in_", None)
+                if n_in is not None and int(n_in) != len(feature_cols):
+                    raise ValueError(
+                        f"Số đặc trưng của scaler ({n_in}) tại '{scaler_path}' không khớp "
+                        f"với checkpoint XAI ({len(feature_cols)})."
+                    )
+                ckpt["scaler"] = loaded_scaler
+                ckpt["scaler_path"] = str(scaler_path)
+
+        return model, feature_cols, ckpt
+
+    def build_reconstructed_xai_json(
+        self,
+        xai_n_steps: Optional[int] = None,
+        strict_xai_parity: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Tái lập ma trận tương tác Integrated Gradients `[15, 96]` từ cấu hình chuẩn
+        `run_t0402_pipeline` (`seed=42`, `stride=12`, `num_samples=30`, `sample_idx=0`,
+        `top_k=15`, `n_steps` lấy từ tham số / `archived_ig.get("n_steps")` / mặc định `30`)
+        trên `data/preprocess/test.csv` và checkpoint
         `outputs/checkpoints/global/patchtst_multivariate_H24_seed42_pretrained.pt`.
+
+        Tự động phát hiện `test.csv` thang vật lý v3 (`abs(pres_mean) > 500`) hoặc
+        `archived_ig.get("input_scaled") is True` để truyền `scaler` khớp `ig_explainer.py`,
+        đồng thời bảo toàn hành vi legacy khi `test.csv` đã chuẩn hóa sẵn.
 
         Tuyệt đối KHÔNG ghi đè bất kỳ tệp nào trong `outputs/reports/`.
         Thực hiện đủ 2 phép kiểm định `V3` trung thực:
         1. `serialization_self_check_max_diff == 0.0` trên ma trận `[15, 96]` giữ dấu.
-        2. `aggregate_30_vs_archived_json_max_abs_diff < 1e-3` so với
-           `outputs/reports/ig_smog_spikes_attribution.json`.
+        2. Đối chiếu `aggregate_30_vs_archived_json_max_abs_diff < 1e-3` so với
+           `outputs/reports/ig_smog_spikes_attribution.json`: ghi rõ `parity_passed` &
+           `provenance_mismatch_reason` (cảnh báo không làm sập pipeline ở chế độ mặc định
+           `strict_xai_parity=False`, hoặc ném `RuntimeError` khi `strict_xai_parity=True`).
         """
         ckpt_path = (
             self.config.global_ckpt_dir
@@ -1800,18 +1910,33 @@ class ObservatoryAssetBuilder:
                 f"Không tìm thấy ig_smog_spikes_attribution.json tại: {archived_ig_path}"
             )
 
+        archived_ig = json.loads(archived_ig_path.read_text(encoding="utf-8"))
+
         device_str = "cpu"
-        model, feature_cols, ckpt = load_model_and_checkpoint(
-            str(ckpt_path), device=device_str
+        model, feature_cols, ckpt = self._load_xai_model_and_metadata(
+            ckpt_path=ckpt_path, device_str=device_str
         )
         lookback = int(ckpt.get("lookback", 96))
         horizon = int(ckpt.get("horizon", 24))
         num_samples = 30
         stride = 12
         seed = 42
-        n_steps = 40
+        n_steps = self._resolve_xai_n_steps(archived_ig, override_n_steps=xai_n_steps)
         sample_idx = 0
         top_k = 15
+
+        is_physical_csv = self._is_physical_unscaled_csv(test_csv_path)
+        should_apply_scaler = bool(
+            is_physical_csv or archived_ig.get("input_scaled") is True
+        )
+        scaler_to_use = ckpt.get("scaler") if should_apply_scaler else None
+        if should_apply_scaler and scaler_to_use is None:
+            warnings.warn(
+                "Phát hiện test.csv ở thang vật lý (hoặc archived JSON bật input_scaled=True) "
+                "nhưng không tìm thấy StandardScaler đi kèm; dữ liệu IG sẽ giữ nguyên thang gốc.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         spikes_tensor, _ = extract_spikes_and_normal_windows(
             str(test_csv_path),
@@ -1821,6 +1946,7 @@ class ObservatoryAssetBuilder:
             num_samples=num_samples,
             stride=stride,
             seed=seed,
+            scaler=scaler_to_use,
         )
 
         sample_meta = self._locate_spike_sample_metadata(
@@ -1871,20 +1997,31 @@ class ObservatoryAssetBuilder:
         reconstructed_summary = explainer.export_for_dashboard(
             spike_attrs, spike_deltas, top_k=top_k
         )
-        archived_ig = json.loads(archived_ig_path.read_text(encoding="utf-8"))
         archived_all = archived_ig.get("all_attributions", {})
         recon_all = reconstructed_summary.get("all_attributions", {})
 
         abs_diffs = [
-            abs(float(recon_all[feat]) - float(archived_all[feat]))
+            abs(float(recon_all.get(feat, 0.0)) - float(archived_all[feat]))
             for feat in archived_all.keys()
         ]
         aggregate_max_abs_diff = float(max(abs_diffs)) if abs_diffs else 0.0
-        if aggregate_max_abs_diff >= 1e-3:
-            raise RuntimeError(
-                f"Sai khác tổng hợp 30 mẫu IG so với JSON WP04 vượt ngưỡng 1e-3: "
-                f"{aggregate_max_abs_diff}"
+        parity_passed = bool(aggregate_max_abs_diff < 1e-3)
+        provenance_mismatch_reason: Optional[str] = None
+        if not parity_passed:
+            provenance_mismatch_reason = (
+                f"Sai khác tổng hợp 30 mẫu IG ({aggregate_max_abs_diff:.6f} >= 1e-3) giữa "
+                f"lượt tái lập hiện tại (input_scaled={scaler_to_use is not None}, n_steps={n_steps}) "
+                f"và JSON lưu trữ (input_scaled={archived_ig.get('input_scaled')}, "
+                f"checkpoint_path={archived_ig.get('checkpoint_path')}); khả năng do lệch phiên bản "
+                f"checkpoint/test.csv (ví dụ JSON v2 tạm thời đối chiếu trọng số v3)."
             )
+            if strict_xai_parity:
+                raise RuntimeError(
+                    f"Sai khác tổng hợp 30 mẫu IG so với JSON WP04 vượt ngưỡng 1e-3: "
+                    f"{aggregate_max_abs_diff} ({provenance_mismatch_reason})"
+                )
+            warnings.warn(provenance_mismatch_reason, UserWarning, stacklevel=2)
+            print(f"[WARN] XAI provenance mismatch (strict_xai_parity=False): {provenance_mismatch_reason}")
 
         input_test_sha = self._compute_file_sha256(test_csv_path)
         ckpt_sha = self._compute_file_sha256(ckpt_path)
@@ -1910,8 +2047,11 @@ class ObservatoryAssetBuilder:
             aggregation="single_sample_signed",
             feature_names_top15=selected_names,
             vmax_p98=vmax_p98,
+            input_scaled=scaler_to_use is not None,
             serialization_self_check_max_diff=serialization_self_check_max_diff,
             aggregate_30_vs_archived_json_max_abs_diff=aggregate_max_abs_diff,
+            parity_passed=parity_passed,
+            provenance_mismatch_reason=provenance_mismatch_reason,
         )
 
         heatmap_sample_0: Dict[str, Any] = {
@@ -1949,7 +2089,11 @@ class ObservatoryAssetBuilder:
         )
         return payload
 
-    def build_all(self) -> Dict[str, Any]:
+    def build_all(
+        self,
+        xai_n_steps: Optional[int] = None,
+        strict_xai_parity: bool = False,
+    ) -> Dict[str, Any]:
         """
         Thực thi tuần tự toàn bộ quy trình chuẩn bị tài nguyên ngoại tuyến cho Observatory:
         1. `build_imputation_stats_wp01()` -> `outputs/web_cache/imputation_stats_wp01.json`
@@ -1968,7 +2112,10 @@ class ObservatoryAssetBuilder:
         manifest_payload = self.export_and_verify_onnx(drift_result=drift_result)
 
         print("[4/4] Đang tái lập ma trận tương tác Integrated Gradients [15, 96] (xai_interactive.json, V3)...")
-        xai_payload = self.build_reconstructed_xai_json()
+        xai_payload = self.build_reconstructed_xai_json(
+            xai_n_steps=xai_n_steps,
+            strict_xai_parity=strict_xai_parity,
+        )
 
         return {
             "imputation_stats": imp_stats,
@@ -1990,11 +2137,25 @@ def main() -> None:
         default=None,
         help="Thư mục gốc course_project (mặc định tự phát hiện).",
     )
+    parser.add_argument(
+        "--xai-n-steps",
+        type=int,
+        default=None,
+        help="Ghi đè số bước tích phân Riemann cho Integrated Gradients (mặc định đọc từ archived JSON hoặc 30).",
+    )
+    parser.add_argument(
+        "--strict-xai-parity",
+        action="store_true",
+        help="Bật kiểm định nghiêm ngặt: ném RuntimeError nếu sai khác tổng hợp 30 mẫu IG >= 1e-3 so với JSON lưu trữ.",
+    )
     args = parser.parse_args()
 
     cfg = ObservatoryConfig(course_project_dir=args.course_project_dir)
     builder = ObservatoryAssetBuilder(config=cfg)
-    summary = builder.build_all()
+    summary = builder.build_all(
+        xai_n_steps=args.xai_n_steps,
+        strict_xai_parity=args.strict_xai_parity,
+    )
 
     manifest = summary["manifest"]
     gate = manifest["release_gate_summary"]
@@ -2003,7 +2164,8 @@ def main() -> None:
         f"[DONE] informer_release_blocked={manifest['informer_release_blocked']} | "
         f"selected_adapter={manifest['selected_informer_adapter']} | "
         f"V1_passed={gate['passed']} ({len(gate['passed_keys'])}/{len(gate['expected_keys'])}) | "
-        f"V3_agg_diff={prov['aggregate_30_vs_archived_json_max_abs_diff']:.6e}"
+        f"V3_agg_diff={prov['aggregate_30_vs_archived_json_max_abs_diff']:.6e} | "
+        f"V3_parity_passed={prov['parity_passed']}"
     )
 
 

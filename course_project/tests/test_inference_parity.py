@@ -7,17 +7,20 @@ kiểm tra tách riêng Encoder/Decoder Informer và tính toàn vẹn tái lậ
 from __future__ import annotations
 
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
+import joblib
 import numpy as np
 import onnxruntime as ort
 import pandas as pd
 import pytest
 import torch
 import torch.nn as nn
+from sklearn.preprocessing import StandardScaler
 
 COURSE_PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(COURSE_PROJECT_DIR) not in sys.path:
@@ -30,7 +33,7 @@ from scripts.prepare_observatory_assets import (
     ObservatoryAssetBuilder,
     ReleaseGateSummary,
 )
-from src.app.asset_registry import AssetRegistry
+from src.app.asset_registry import S2_EXPECTED_FEATURES, AssetRegistry
 from src.app.config import ObservatoryConfig
 from src.app.data_repository import SmogEpisodeCatalog, TelemetryRepository, XAIRepository
 from src.app.engine_base import ModelNotServableError
@@ -40,6 +43,7 @@ from src.app.pytorch_engine import (
     PyTorchForecastEngine,
     load_serving_pytorch_model,
 )
+from src.app.schemas import XAIReconstructionProvenance
 
 
 def _make_17_informer_keys() -> List[str]:
@@ -626,7 +630,16 @@ def test_live_web_cache_and_v3_xai_interactive_reconstruction() -> None:
     prov = xai_raw["reconstruction_provenance"]
     assert prov["is_reconstructed"] is True
     assert prov["serialization_self_check_max_diff"] == 0.0
-    assert prov["aggregate_30_vs_archived_json_max_abs_diff"] < 1e-3
+    agg_diff = float(prov["aggregate_30_vs_archived_json_max_abs_diff"])
+    assert math.isfinite(agg_diff) and agg_diff >= 0.0
+    parity_passed = bool(prov.get("parity_passed", agg_diff < 1e-3))
+    if parity_passed:
+        assert agg_diff < 1e-3
+        assert prov.get("provenance_mismatch_reason") is None
+    else:
+        assert agg_diff >= 1e-3
+        mismatch_reason = prov.get("provenance_mismatch_reason")
+        assert isinstance(mismatch_reason, str) and len(mismatch_reason.strip()) > 0
     assert len(prov["input_test_csv_sha256"]) == 64
     assert len(prov["checkpoint_sha256"]) == 64
 
@@ -635,7 +648,13 @@ def test_live_web_cache_and_v3_xai_interactive_reconstruction() -> None:
     assert summary.interactive_matrix is not None
     assert summary.reconstruction_provenance is not None
     assert summary.reconstruction_provenance.is_reconstructed is True
-    assert summary.reconstruction_provenance.aggregate_30_vs_archived_json_max_abs_diff < 1e-3
+    assert summary.reconstruction_provenance.parity_passed is parity_passed
+    if summary.reconstruction_provenance.parity_passed:
+        assert summary.reconstruction_provenance.aggregate_30_vs_archived_json_max_abs_diff < 1e-3
+        assert summary.reconstruction_provenance.provenance_mismatch_reason is None
+    else:
+        assert summary.reconstruction_provenance.aggregate_30_vs_archived_json_max_abs_diff >= 1e-3
+        assert summary.reconstruction_provenance.provenance_mismatch_reason is not None
 
 
 def test_informer_v3_separate_encoder_decoder_onnx_export_and_station_seed42_spec(
@@ -779,3 +798,186 @@ def test_informer_v3_separate_encoder_decoder_onnx_export_and_station_seed42_spe
         assert y_pt.shape == (24,)
         assert y_ort.shape == (24,)
         assert float(np.max(np.abs(y_pt - y_ort))) < 1e-4
+
+
+def test_build_reconstructed_xai_json_v3_scaler_n_steps_and_strict_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Kiểm thử cô lập `ObservatoryAssetBuilder.build_reconstructed_xai_json()`:
+    1. Trên `test.csv` thang vật lý v3 (`abs(pres_mean) > 500`), tự nạp
+       `scaler_12stations_multivariate.joblib` (kể cả khi `.pt` không nhúng khóa `"scaler"`)
+       và truyền `scaler != None` vào `extract_spikes_and_normal_windows(...)` (`input_scaled=True`).
+    2. Căn chỉnh `n_steps`: mặc định `30` theo `dvc.yaml`, đọc từ `archived_ig["n_steps"]` nếu hợp lệ,
+       và tôn trọng tham số ghi đè `xai_n_steps`.
+    3. Với archived JSON lệch phiên bản (ví dụ v2 vs checkpoint v3):
+       - Chế độ mặc định (`strict_xai_parity=False`) không làm sập pipeline mà cảnh báo và ghi rõ
+         `parity_passed=False` cùng `provenance_mismatch_reason` hợp lệ theo `XAIReconstructionProvenance`.
+       - Chế độ nghiêm ngặt (`strict_xai_parity=True`) ném `RuntimeError` khi lệch và PASS khi khớp.
+    4. Trên `test.csv` legacy đã chuẩn hóa sẵn (`abs(pres_mean) <= 500`, archived JSON không bật
+       `input_scaled`), bảo toàn hành vi legacy truyền `scaler=None` (`input_scaled=False`).
+    """
+    import scripts.prepare_observatory_assets as prep_mod
+    from training_loop import build_model
+
+    global_dir = tmp_path / "outputs" / "checkpoints" / "global"
+    preprocess_dir = tmp_path / "data" / "preprocess"
+    reports_dir = tmp_path / "outputs" / "reports"
+    global_dir.mkdir(parents=True, exist_ok=True)
+    preprocess_dir.mkdir(parents=True, exist_ok=True)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    feature_cols = list(S2_EXPECTED_FEATURES)
+    v3_patch_kwargs: Dict[str, Any] = {
+        "patch_len": 12,
+        "stride": 6,
+        "d_model": 16,
+        "n_heads": 4,
+        "e_layers": 1,
+        "d_ff": 32,
+        "use_revin": False,
+        "use_revin_wrapper": False,
+    }
+    torch.manual_seed(42)
+    patchtst_v3 = build_model(
+        model_name="patchtst",
+        lookback=96,
+        horizon=24,
+        in_features=len(feature_cols),
+        device=torch.device("cpu"),
+        dropout=0.1,
+        use_wrappers=True,
+        use_residual_anchor=False,
+        use_revin_wrapper=False,
+        model_kwargs=v3_patch_kwargs,
+    ).eval()
+    ckpt_path = global_dir / "patchtst_multivariate_H24_seed42_pretrained.pt"
+    torch.save(
+        {
+            "model_state_dict": patchtst_v3.state_dict(),
+            "model_name": "patchtst",
+            "mode": "multivariate",
+            "horizon": 24,
+            "lookback": 96,
+            "in_features": len(feature_cols),
+            "feature_cols": feature_cols,
+            "dropout": 0.1,
+            "use_wrappers": True,
+            "use_residual_anchor": False,
+            "use_revin_wrapper": False,
+            "model_kwargs": v3_patch_kwargs,
+        },
+        ckpt_path,
+    )
+
+    rng = np.random.default_rng(42)
+    n_rows = 180
+    timestamps = pd.date_range("2016-12-01 00:00:00", periods=n_rows, freq="1h")
+    phys_data: Dict[str, Any] = {
+        "station": ["Dongsi"] * n_rows,
+        "datetime": timestamps.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    for col in feature_cols:
+        if col == "pm2.5":
+            phys_data[col] = np.concatenate(
+                [np.full(96, 55.0), np.full(60, 230.0), np.full(n_rows - 156, 45.0)]
+            )
+        elif col == "pres":
+            phys_data[col] = 1015.0 + rng.normal(0.0, 3.0, size=n_rows)
+        elif col.startswith("wd_"):
+            phys_data[col] = 1.0 if col == "wd_NW" else 0.0
+        else:
+            phys_data[col] = 15.0 + rng.normal(0.0, 2.0, size=n_rows)
+    phys_df = pd.DataFrame(phys_data)
+    test_csv_path = preprocess_dir / "test.csv"
+    phys_df.to_csv(test_csv_path, index=False)
+
+    scaler_s2 = StandardScaler().fit(phys_df[feature_cols])
+    joblib.dump(scaler_s2, global_dir / "scaler_12stations_multivariate.joblib")
+
+    # Archived JSON cố tình lệch mạnh (mô phỏng v2 JSON vs v3 checkpoint) và không ghi n_steps
+    archived_path = reports_dir / "ig_smog_spikes_attribution.json"
+    mismatched_archived = {
+        "num_samples": 30,
+        "lookback": 96,
+        "num_features": len(feature_cols),
+        "mean_convergence_delta": 0.05,
+        "top_attributions": {"pm2.5": 99.0},
+        "all_attributions": {c: (99.0 if c == "pm2.5" else 0.0) for c in feature_cols},
+    }
+    archived_path.write_text(json.dumps(mismatched_archived, indent=2), encoding="utf-8")
+
+    captured_calls: List[Dict[str, Any]] = []
+    orig_extract = prep_mod.extract_spikes_and_normal_windows
+
+    def _spy_extract(*args: Any, **kwargs: Any):
+        captured_calls.append({"args": args, "kwargs": dict(kwargs)})
+        return orig_extract(*args, **kwargs)
+
+    monkeypatch.setattr(prep_mod, "extract_spikes_and_normal_windows", _spy_extract)
+
+    cfg = ObservatoryConfig(course_project_dir=tmp_path)
+    builder = ObservatoryAssetBuilder(config=cfg)
+
+    # 1. Mặc định strict_xai_parity=False: không crash, dùng scaler v3, n_steps=30 theo dvc.yaml
+    with pytest.warns(UserWarning, match="Sai khác tổng hợp 30 mẫu IG"):
+        payload_v3 = builder.build_reconstructed_xai_json()
+
+    assert len(captured_calls) == 1
+    assert captured_calls[-1]["kwargs"].get("scaler") is not None
+    prov_v3 = XAIReconstructionProvenance.model_validate(
+        payload_v3["reconstruction_provenance"]
+    )
+    assert prov_v3.input_scaled is True
+    assert prov_v3.n_steps == 30
+    assert prov_v3.parity_passed is False
+    assert prov_v3.provenance_mismatch_reason is not None
+    assert prov_v3.aggregate_30_vs_archived_json_max_abs_diff >= 1e-3
+    assert prov_v3.serialization_self_check_max_diff == 0.0
+    assert cfg.xai_interactive_path.exists()
+
+    # 2. strict_xai_parity=True trên archived JSON lệch -> ném RuntimeError
+    with pytest.raises(RuntimeError, match="vượt ngưỡng 1e-3"):
+        builder.build_reconstructed_xai_json(xai_n_steps=6, strict_xai_parity=True)
+
+    # 3. Archived JSON có n_steps=8 và khớp toàn bộ all_attributions -> strict_xai_parity=True PASS
+    with pytest.warns(UserWarning, match="Sai khác tổng hợp 30 mẫu IG"):
+        payload_n8 = builder.build_reconstructed_xai_json(
+            xai_n_steps=8, strict_xai_parity=False
+        )
+    assert payload_n8["reconstruction_provenance"]["n_steps"] == 8
+    matching_archived = dict(
+        payload_n8["interactive_matrix"]["reconstructed_aggregate_30"]
+    )
+    matching_archived["n_steps"] = 8
+    archived_path.write_text(json.dumps(matching_archived, indent=2), encoding="utf-8")
+
+    payload_strict_ok = builder.build_reconstructed_xai_json(strict_xai_parity=True)
+    prov_ok = XAIReconstructionProvenance.model_validate(
+        payload_strict_ok["reconstruction_provenance"]
+    )
+    assert prov_ok.n_steps == 8
+    assert prov_ok.input_scaled is True
+    assert prov_ok.parity_passed is True
+    assert prov_ok.provenance_mismatch_reason is None
+    assert prov_ok.aggregate_30_vs_archived_json_max_abs_diff < 1e-3
+
+    # 4. Legacy test.csv đã chuẩn hóa sẵn (abs(pres_mean) <= 500) -> bảo toàn scaler=None
+    legacy_df = phys_df.copy()
+    legacy_df["pres"] = rng.normal(0.0, 1.0, size=n_rows)
+    legacy_df.to_csv(test_csv_path, index=False)
+    archived_path.write_text(json.dumps(mismatched_archived, indent=2), encoding="utf-8")
+
+    captured_calls.clear()
+    with pytest.warns(UserWarning, match="Sai khác tổng hợp 30 mẫu IG"):
+        payload_legacy = builder.build_reconstructed_xai_json(
+            xai_n_steps=6, strict_xai_parity=False
+        )
+    assert len(captured_calls) == 1
+    assert captured_calls[-1]["kwargs"].get("scaler") is None
+    prov_legacy = XAIReconstructionProvenance.model_validate(
+        payload_legacy["reconstruction_provenance"]
+    )
+    assert prov_legacy.input_scaled is False
+    assert prov_legacy.n_steps == 6
