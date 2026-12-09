@@ -6,7 +6,8 @@ Kiểm thử tự động đóng các phát hiện Codex P2-02, P2-03 và P2-04:
 - P2-02: Yêu cầu telemetry không rỗng (Nginx worker RSS, host MemAvailable, host SwapUsed)
   và cấu trúc báo cáo gắn `git_revision`/`run_config` trong `scripts/benchmark_runtime.py`.
 - P2-04: Quy tắc `.gitignore` bắt `*.parquet` toàn cục, `data/raw/*`, `web/dist/*`, `*.pyc`,
-  `outputs/extracted_backup_*/`, `output_train.log`; kiểm tra sạch toàn bộ cây tracked
+  `outputs/checkpoints/*`, `outputs/extracted_backup_*/`, `output_train.log`, `.env`/`.env.*`
+  (ngoại trừ `.env.example`) và `.dvc/config.local`; kiểm tra sạch toàn bộ cây tracked
   (`git ls-files -z`, loại trừ `.gitkeep`) và kiểm tra chặt cả lịch sử commit (`base_rev..HEAD`,
   mặc định commit dọn sạch `e00bf98` hoặc biến môi trường `V7_BASE_REV`) lẫn staged index (`--cached`)
   bằng đầu ra phân tách NUL (`-z`, `--no-renames`) không bị escape bát phân trên tên tệp
@@ -72,6 +73,10 @@ class V7GitHygieneVerifier:
         "course_project/src/__pycache__/leak.pyc",
         "course_project/outputs/extracted_backup_2026/leak.pt",
         "course_project/output_train.log",
+        "course_project/outputs/checkpoints/global/scaler.joblib",
+        "course_project/.env",
+        "course_project/.env.local",
+        "course_project/.dvc/config.local",
     )
 
     PROHIBITED_SUFFIXES: Sequence[str] = (".pt", ".pth", ".onnx", ".parquet", ".pyc")
@@ -79,10 +84,13 @@ class V7GitHygieneVerifier:
     PROHIBITED_PREFIXES: Sequence[str] = (
         "course_project/data/raw/",
         "course_project/data/preprocess/",
+        "course_project/outputs/checkpoints/",
         "course_project/outputs/onnx/",
         "course_project/outputs/web_cache/",
         "course_project/outputs/extracted_backup_",
         "course_project/output_train.log",
+        "course_project/.dvc/config.local",
+        ".dvc/config.local",
         "course_project/web/dist/",
         "course_project/web/node_modules/",
         "course_project/.venv",
@@ -94,6 +102,8 @@ class V7GitHygieneVerifier:
     TRACKED_TREE_SCOPE_PREFIXES: Sequence[str] = (
         "course_project/",
         ".venv",
+        ".env",
+        ".dvc/config.local",
     )
 
     @classmethod
@@ -101,7 +111,8 @@ class V7GitHygieneVerifier:
         """
         Kiểm tra một đường dẫn tương đối Git (đã tách theo NUL `-z`, không ngoặc kép)
         có thuộc danh mục tệp cấm của V7 hay không (so khớp không phân biệt hoa thường).
-        Các tệp giữ khung thư mục `.gitkeep` bên trong `course_project/` được cho phép.
+        Các tệp giữ khung thư mục `.gitkeep` bên trong `course_project/` và `.env.example`
+        được cho phép.
         """
         if not rel_path:
             return False
@@ -113,6 +124,11 @@ class V7GitHygieneVerifier:
         norm_lower = norm.lower()
         if norm_lower.startswith("course_project/") and norm_lower.endswith("/.gitkeep"):
             return False
+        basename_lower = norm_lower.rsplit("/", 1)[-1]
+        if basename_lower == ".env" or (
+            basename_lower.startswith(".env.") and basename_lower != ".env.example"
+        ):
+            return True
         if norm_lower.endswith(tuple(s.lower() for s in cls.PROHIBITED_SUFFIXES)):
             return True
         return any(
@@ -562,10 +578,11 @@ def test_p2_02_v6_benchmark_fails_when_worker_rss_or_host_swap_missing() -> None
 def test_p2_04_v7_gitignore_and_no_force_added_prohibited_files() -> None:
     """
     Kiểm tra quy tắc V7 trên kho lưu trữ thật:
-    1. `git check-ignore --no-index -z --stdin` chặn đủ toàn bộ 12 đường dẫn kiểm toán
-       (ASCII + tiếng Việt + `.pyc` + `extracted_backup_*` + `output_train.log`).
-    2. Toàn bộ cây đang theo dõi (`git ls-files -z`) trong `course_project/` và `.venv`
-       sạch tuyệt đối (loại trừ `.gitkeep`).
+    1. `git check-ignore --no-index -z --stdin` chặn đủ toàn bộ 16 đường dẫn kiểm toán
+       (ASCII + tiếng Việt + `.pyc` + `outputs/checkpoints/` + `extracted_backup_*` +
+       `output_train.log` + `.env`/`.env.local` + `.dvc/config.local`).
+    2. Toàn bộ cây đang theo dõi (`git ls-files -z`) trong `course_project/`, `.venv`, `.env*`,
+       `.dvc/config.local` sạch tuyệt đối (loại trừ `.gitkeep` và `.env.example`).
     3. Lịch sử thêm tệp (`--no-renames -z --diff-filter=A`) trên `base_rev..HEAD`
        (mặc định `e00bf98`, hỗ trợ ghi đè qua `V7_BASE_REV`) và staged index (`--cached`)
        đọc thành công và không chứa bất kỳ tệp cấm nào (kể cả `BTL02/`).
@@ -581,10 +598,12 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
 ) -> None:
     """
     Kiểm thử cô lập `verify_tracked_tree_clean` trên kho Git tạm (`tmp_path`):
-    1. Chấp nhận `.gitkeep` trong `course_project/data/preprocess/`, `course_project/outputs/checkpoints/`
-       và không báo giả các thư mục bài tập khác ở gốc monorepo (`BTL02/`, `Tuan02/`).
-    2. Phát hiện và FAIL ngay nếu cây tracked chứa `.pyc`, `outputs/extracted_backup_*`,
-       `output_train.log`, `data/raw/trạm.csv`, hoặc `.venv/`.
+    1. Chấp nhận `.gitkeep` trong `course_project/data/preprocess/`, `course_project/outputs/checkpoints/`,
+       tệp mẫu `course_project/.env.example` / `.env.example`, và không báo giả các thư mục bài tập
+       khác ở gốc monorepo (`BTL02/`, `Tuan02/`).
+    2. Phát hiện và FAIL ngay nếu cây tracked chứa `.pyc`, `outputs/checkpoints/*`,
+       `outputs/extracted_backup_*`, `output_train.log`, `data/raw/trạm.csv`, `.env`,
+       `.env.local`, `.dvc/config.local`, hoặc `.venv/`.
     3. Phát hiện và FAIL ngay nếu `git ls-files` trả mã lỗi khác 0.
     4. `verify_no_prohibited_additions` vẫn chặn tuyệt đối mọi hành vi thêm mới vào `BTL02/`.
     """
@@ -600,6 +619,10 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
     (tmp_repo / "course_project" / "outputs" / "checkpoints" / ".gitkeep").write_text(
         "", encoding="utf-8"
     )
+    (tmp_repo / "course_project" / ".env.example").write_text(
+        "DAGSHUB_OWNER=example\n", encoding="utf-8"
+    )
+    (tmp_repo / ".env.example").write_text("SAMPLE=1\n", encoding="utf-8")
     (tmp_repo / "BTL02" / "README.md").write_text("# Other coursework\n", encoding="utf-8")
     (tmp_repo / "Tuan02" / "Lab02" / "models" / "mlp_model.pth").write_bytes(b"lab2")
 
@@ -617,11 +640,17 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
     _git("config", "user.email", "ci-verify@example.com")
     _git("config", "user.name", "CI Verifier")
     _git("add", "-A")
-    _git("commit", "-m", "chore: monorepo baseline with gitkeep and sibling labs")
+    _git("commit", "-m", "chore: monorepo baseline with gitkeep, .env.example and sibling labs")
     base_sha = _git("rev-parse", "HEAD").stdout.strip()
 
-    # Baseline có .gitkeep và thư mục bài tập anh em ở gốc monorepo -> PHẢI PASS
+    # Baseline có .gitkeep, .env.example và thư mục bài tập anh em ở gốc monorepo -> PHẢI PASS
     V7GitHygieneVerifier.verify_tracked_tree_clean(tmp_repo)
+    assert V7GitHygieneVerifier.is_prohibited_path("course_project/.env.example") is False
+    assert V7GitHygieneVerifier.is_prohibited_path(".env.example") is False
+    assert (
+        V7GitHygieneVerifier.is_prohibited_path("course_project/outputs/checkpoints/.gitkeep")
+        is False
+    )
 
     # Giả lập `git ls-files` trả mã lỗi 128 -> PHẢI FAIL
     def _broken_ls_files(
@@ -638,12 +667,19 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
             tmp_repo, run_git_fn=_broken_ls_files
         )
 
-    # Kiểm tra từng loại tệp cấm mới trong cây tracked của course_project/ & .venv
+    # Kiểm tra từng loại tệp cấm mới trong cây tracked (bao gồm red line checkpoints, .env*, .dvc/config.local)
     prohibited_cases = [
         ("course_project/src/__pycache__/leak.pyc", b"\x00\x01pyc"),
+        ("course_project/outputs/checkpoints/global/scaler.joblib", b"joblib-scaler"),
         ("course_project/outputs/extracted_backup_2026/model.pt", b"ptdata"),
         ("course_project/output_train.log", b"epoch 1 loss 0.5\n"),
         ("course_project/data/raw/trạm.csv", "PM2.5\n50\n".encode("utf-8")),
+        ("course_project/.env", b"DAGSHUB_TOKEN=secret\n"),
+        ("course_project/.env.local", b"DAGSHUB_TOKEN=secret\n"),
+        (".env", b"ROOT_SECRET=1\n"),
+        (".env.production", b"PROD_SECRET=1\n"),
+        ("course_project/.dvc/config.local", b"[remote \"dagshub\"]\naccess_key_id = tok\n"),
+        (".dvc/config.local", b"[remote \"dagshub\"]\naccess_key_id = tok\n"),
         (".venv/pyvenv.cfg", b"home = /usr/bin\n"),
     ]
     for rel_path, payload in prohibited_cases:
@@ -655,6 +691,9 @@ def test_p2_04_v7_tracked_tree_clean_rejects_prohibited_and_allows_gitkeep(
         with pytest.raises(AssertionError, match="cây tracked") as exc_tracked:
             V7GitHygieneVerifier.verify_tracked_tree_clean(tmp_repo)
         assert rel_path in str(exc_tracked.value)
+        with pytest.raises(AssertionError) as exc_staged:
+            V7GitHygieneVerifier.verify_no_prohibited_additions(tmp_repo, base_rev=base_sha)
+        assert rel_path in str(exc_staged.value)
 
     # Kiểm tra thêm tệp mới vào BTL02/ vẫn bị `verify_no_prohibited_additions` chặn
     _git("reset", "--hard", base_sha)

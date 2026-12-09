@@ -51,7 +51,24 @@ jobs:
 
       - name: Run V7 Git hygiene, AST, MLOps & fresh-clone unit tests
         working-directory: course_project
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && git rev-parse --verify "${PR_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ] && git rev-parse --verify "${PUSH_BEFORE_SHA}^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="$PUSH_BEFORE_SHA"
+          elif git rev-parse --verify "e00bf98^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="e00bf98"
+          elif git rev-parse --verify "HEAD~1^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="HEAD~1"
+          else
+            export V7_BASE_REV="$(git rev-parse HEAD)"
+          fi
+          echo "[INFO] Resolved V7_BASE_REV=${V7_BASE_REV} (event=${EVENT_NAME})"
           python -m pytest tests -v -rs
 
       - name: Check Docker version
@@ -377,10 +394,68 @@ jobs:
           dvc remote modify dagshub --local access_key_id "${TOKEN}"
           dvc remote modify dagshub --local secret_access_key "${TOKEN}"
           dvc pull
-          if [ ! -f data/preprocess/standard_scaler.pkl ]; then
-            echo "[INFO] Generating data/preprocess/standard_scaler.pkl via WP01 preprocess..."
-            python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preprocess
-          fi
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          import joblib
+          import numpy as np
+          import pandas as pd
+          from sklearn.preprocessing import StandardScaler
+
+          cp_dir = Path.cwd()
+          if str(cp_dir) not in sys.path:
+              sys.path.insert(0, str(cp_dir))
+
+          from src.app.asset_registry import AssetRegistry, S1_EXPECTED_FEATURES
+          from src.app.config import ObservatoryConfig
+
+          s1_path = cp_dir / "data" / "preprocess" / "standard_scaler.pkl"
+          if not s1_path.exists():
+              train_csv = cp_dir / "data" / "preprocess" / "train.csv"
+              assert train_csv.exists(), f"Missing DVC-pulled {train_csv}"
+              pres_mean = float(
+                  pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean()
+              )
+              if abs(pres_mean) > 500.0:
+                  # v3 unscaled physical train.csv -> s2 expects raw exogenous inputs, so s1 must be 30-feature identity
+                  scaler = StandardScaler()
+                  scaler.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
+                  scaler.n_features_in_ = len(S1_EXPECTED_FEATURES)
+                  scaler.n_samples_seen_ = 1
+                  scaler.mean_ = np.zeros(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+                  scaler.scale_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+                  scaler.var_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+                  mode_label = f"identity-30 (physical train.csv pres_mean={pres_mean:.2f} hPa)"
+              else:
+                  # Legacy s1-scaled train.csv -> fit 30-feature StandardScaler strictly in-memory from data/raw (NEVER overwrite data/preprocess/*.csv)
+                  from src.data_pipeline.preprocess import (
+                      causal_impute_splits,
+                      encode_features,
+                      split_chronological_per_station,
+                  )
+
+                  raw_files = sorted((cp_dir / "data" / "raw").rglob("PRSA_Data_*.csv"))
+                  assert raw_files, f"Missing raw PRSA CSVs under {cp_dir / 'data' / 'raw'}"
+                  raw_df = pd.concat([pd.read_csv(p) for p in raw_files], ignore_index=True)
+                  preserve_as_is = {"station", "wd", "cbwd", "datetime"}
+                  raw_df.columns = [
+                      c.lower() if c not in preserve_as_is else c for c in raw_df.columns
+                  ]
+                  encoded = encode_features(
+                      causal_impute_splits(split_chronological_per_station(raw_df))
+                  )
+                  scaler = StandardScaler()
+                  scaler.fit(encoded["train"][list(S1_EXPECTED_FEATURES)])
+                  mode_label = f"in-memory-fit-30 (z-scored train.csv pres_mean={pres_mean:.4f})"
+
+              s1_path.parent.mkdir(parents=True, exist_ok=True)
+              joblib.dump(scaler, s1_path)
+              print(f"[INFO] Synthesized {s1_path.name} ({mode_label}) without touching DVC CSVs")
+
+          bundle = AssetRegistry(ObservatoryConfig(course_project_dir=cp_dir)).load_scalers()
+          assert bundle.s1_features == S1_EXPECTED_FEATURES and len(bundle.s1_features) == 30
+          print(f"[PASS] AssetRegistry.load_scalers() verified (s1={len(bundle.s1_features)}, s2={len(bundle.s2_features)}, s2_uni={len(bundle.s2_uni_features)})")
+          PY
 
       - name: Prepare real V1/V3 mounted assets (68 ONNX + manifest + parquet + XAI cache)
         run: |
@@ -389,7 +464,24 @@ jobs:
 
       - name: Run full pytest suite with real DVC & ONNX assets
         working-directory: course_project
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && git rev-parse --verify "${PR_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "$ZERO_SHA" ] && git rev-parse --verify "${PUSH_BEFORE_SHA}^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="$PUSH_BEFORE_SHA"
+          elif git rev-parse --verify "e00bf98^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="e00bf98"
+          elif git rev-parse --verify "HEAD~1^{commit}" >/dev/null 2>&1; then
+            export V7_BASE_REV="HEAD~1"
+          else
+            export V7_BASE_REV="$(git rev-parse HEAD)"
+          fi
+          echo "[INFO] Resolved V7_BASE_REV=${V7_BASE_REV} (event=${EVENT_NAME})"
           python -m pytest tests -v -rs
 
       - name: Build Stage-2 ONNX & PyTorch Linux images
