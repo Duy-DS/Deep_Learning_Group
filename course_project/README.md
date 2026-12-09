@@ -246,7 +246,7 @@ DL-Sgu/
     │   ├── training/                   # finetune_strategies.py (T0304: 4 chiến lược Cách B)
     │   ├── evaluation/                 # trajectory_and_confusion.py (Quỹ đạo 6h/12h/24h & Confusion Matrix)
     │   ├── mlops/                      # config.py, tracker.py, dvc_setup.py, sync_experiments.py, promoter.py, artifact_resolver.py, dagshub_sync.py
-    │   ├── xai/                        # shap_explainer.py, ig_explainer.py, error_analysis.py, evolution_tracker.py
+    │   ├── xai/                        # shap_explainer.py & ig_explainer.py (SHAP Global + Integrated Gradients)
     │   ├── utils/                      # exp_backup.py
     │   └── app/                        # [WP05] FastAPI Production Observatory Backend (12 endpoints, ONNX/PyTorch, ASGI Admission)
     ├── tests/                          # 15 mô-đun kiểm thử tự động (7 MLOps/WP03 + 8 WP05/V1-V7)
@@ -282,7 +282,7 @@ DL-Sgu/
 > 2. **Báo cáo Tier 0 nhẹ đang commit trực tiếp trên Git (`outputs/ablation/` & `outputs/reports/`):**
 >    - Các tệp `outputs/ablation/*.csv`, `outputs/reports/before_vs_after_*.csv`, `shap_global_importance.json`, `ig_smog_spikes_attribution.json` (`delta = 0.060633`) và 10 ảnh PNG XAI hiện là **bộ báo cáo v2 cục bộ** (`DLinear H24 MSE = 0.820924 ± 0.014675`, `PatchTST H24 MSE = 0.847124 ± 0.050681`, `MAE = 0.586496 ± 0.011333`, `Peak Capture = 0.7401`).
 >    - Tệp `outputs/reports/champion_registry.json` hiện là bản tạm thời từ commit `e1f72d7` (**v1 baseline**, `DLinear H24 MSE = 0.868776`) để giữ tương thích khởi động Tier 0.
->    - **Lộ trình đồng bộ sau merge:** Khi thành viên/CI chạy `dvc pull` từ DagsHub S3, đồng bộ bộ báo cáo CSV/JSON/PNG **v3** từ kho DagsHub vào `outputs/ablation/` & `outputs/reports/` và chạy lại `python scripts/prepare_observatory_assets.py` để tái xuất 68 mô hình ONNX **v3** cập nhật lên VPS `https://pm25.joiboi.app`.
+>    - **Lộ trình đồng bộ sau merge:** Khi thành viên/CI chạy `dvc pull` từ DagsHub S3, khởi tạo không phá hủy `data/preprocess/standard_scaler.pkl` 30 cột (xem Bước 4 Mục 6.2 — không chạy `preprocess.py` đè CSV DVC), đồng bộ bộ báo cáo CSV/JSON/PNG **v3** từ kho DagsHub vào `outputs/ablation/` & `outputs/reports/`, rồi chạy `python scripts/prepare_observatory_assets.py --course-project-dir .` để tái xuất 68 mô hình ONNX **v3** cập nhật lên VPS `https://pm25.joiboi.app`.
 
 ---
 
@@ -417,11 +417,11 @@ pip install -r requirements-runtime.txt
 *(Thực thi từ bên trong thư mục `course_project/` sau khi kích hoạt `.venv`)*
 
 ```bash
-# Bước 1: Kéo dữ liệu & checkpoint v3 (hoặc tái dựng data/preprocess/ từ data/raw/)
+# Bước 1: Kéo dữ liệu & 280 checkpoint v3 từ DagsHub S3 (KHÔNG chạy lại preprocess.py đè lên CSV của DVC!)
 dvc pull
-python -m src.data_pipeline.preprocess --raw-dir data/raw --out-dir data/preprocess
+dvc status
 
-# Bước 2: Huấn luyện 3 Seeds & Fine-tuning 4 chiến lược Cách B (T0304)
+# Bước 2 (Tùy chọn huấn luyện lại): Huấn luyện 3 Seeds, Fine-tuning 4 chiến lược Cách B (T0304) & Ablation
 python training_loop.py --config configs/default.yaml --mode multivariate --horizon 24 --seeds 42 1024 2026
 python fine_tune.py --config configs/default.yaml --mode multivariate --horizon 24 --benchmark-strategies
 bash scripts/ablation.sh
@@ -429,7 +429,48 @@ bash scripts/ablation.sh
 # Bước 3: Đánh giá quỹ đạo 6h/12h/24h & Confusion Matrix
 python -m src.evaluation.trajectory_and_confusion --config configs/default.yaml --station Shunyi
 
-# Bước 4: Đóng cổng drift 17 Informer (tương thích v2 & v3), xuất 68 ONNX opset=17 (V1) & dựng web_cache (V3)
+# Bước 4 (BẮT BUỘC trước bước xuất ONNX): Khởi tạo không phá hủy scaler s1 30 đặc trưng (`data/preprocess/standard_scaler.pkl`)
+# Lưu ý: dvc.yaml không theo dõi standard_scaler.pkl; KHÔNG chạy `src.data_pipeline.preprocess` sau `dvc pull`
+# vì sẽ ghi đè CSV của DVC và sinh scaler 31 cột bị AssetRegistry.load_scalers() từ chối.
+# Script dưới đây khớp hệt CI Job 2 (.github/workflows/v4-docker-verify.yml): tạo identity-30 cho train.csv vật lý v3,
+# hoặc fit in-memory 30 cột từ data/raw/ cho tập legacy z-score mà không chạm vào data/preprocess/*.csv.
+python - <<'PY'
+import sys
+from pathlib import Path
+import joblib, numpy as np, pandas as pd
+from sklearn.preprocessing import StandardScaler
+
+cp_dir = Path.cwd()
+if str(cp_dir) not in sys.path:
+    sys.path.insert(0, str(cp_dir))
+from src.app.asset_registry import AssetRegistry, S1_EXPECTED_FEATURES
+from src.app.config import ObservatoryConfig
+
+s1_path = cp_dir / "data" / "preprocess" / "standard_scaler.pkl"
+if not s1_path.exists():
+    train_csv = cp_dir / "data" / "preprocess" / "train.csv"
+    pres_mean = float(pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean())
+    scaler = StandardScaler()
+    if abs(pres_mean) > 500.0:
+        scaler.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
+        scaler.n_features_in_ = len(S1_EXPECTED_FEATURES)
+        scaler.n_samples_seen_ = 1
+        scaler.mean_ = np.zeros(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+        scaler.scale_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+        scaler.var_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
+    else:
+        from src.data_pipeline.preprocess import causal_impute_splits, encode_features, split_chronological_per_station
+        raw_df = pd.concat([pd.read_csv(p) for p in sorted((cp_dir / "data" / "raw").rglob("PRSA_Data_*.csv"))], ignore_index=True)
+        raw_df.columns = [c.lower() if c not in {"station", "wd", "cbwd", "datetime"} else c for c in raw_df.columns]
+        encoded = encode_features(causal_impute_splits(split_chronological_per_station(raw_df)))
+        scaler.fit(encoded["train"][list(S1_EXPECTED_FEATURES)])
+    s1_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(scaler, s1_path)
+bundle = AssetRegistry(ObservatoryConfig(course_project_dir=cp_dir)).load_scalers()
+print(f"[OK] Verified scalers: s1={len(bundle.s1_features)}, s2={len(bundle.s2_features)}, s2_uni={len(bundle.s2_uni_features)}")
+PY
+
+# Bước 5: Đóng cổng drift 17 Informer (tương thích v2 & v3), xuất 68 ONNX opset=17 (V1) & dựng web_cache (V3)
 python scripts/prepare_observatory_assets.py --course-project-dir .
 ```
 
@@ -476,6 +517,8 @@ docker build --build-arg ENGINE=pytorch -t beijing-pm25-observatory:pytorch .
 docker run --rm -p 8501:8501 beijing-pm25-observatory:onnx
 
 # Chạy Cấp 1 (Full ONNX + Map Replay + Interactive XAI + Sample CSV chỉ đọc)
+# Lưu ý: Thư mục `data/` mount vào phải đã có `data/preprocess/standard_scaler.pkl` (scaler s1 30 đặc trưng,
+# khởi tạo không phá hủy ở Bước 4 Mục 6.2) cùng `outputs/onnx/` & `outputs/web_cache/` từ Bước 5.
 docker run --rm -p 8501:8501 \
   -e OBSERVATORY_ENGINE=onnx -e OBSERVATORY_MAX_CACHED_SESSIONS=2 \
   -v "$(pwd)/outputs/onnx:/app/outputs/onnx:ro" \
@@ -519,7 +562,7 @@ Dự án gồm **26 nhiệm vụ (`T0101` – `T0604`)** được chia thành **
 | **WP01** | **Data Pipeline & Preprocessing** | `T0101` – `T0106` | `notebooks/01_eda.ipynb`, `src/data_pipeline/{preprocess.py,dataset.py}` | **Nguyễn Thành Đạt** |
 | **WP02** | **Baseline Model Development** | `T0201` – `T0204` | `src/models/{lstm.py,dlinear.py}`, `train_baseline.py`, `utils_metrics.py`, `src/mlops/` | **Trần Chí Vỹ** |
 | **WP03** | **SOTA Model & Fine-Tuning** | `T0301` – `T0305` | `training_loop.py`, `fine_tune.py`, `src/training/finetune_strategies.py`, `src/models/{informer.py,patchtst.py}`, `scripts/train.sh` | **Đinh Thái Toàn** |
-| **WP04** | **XAI Integration & Evaluation** | `T0401` – `T0403` | `src/xai/{shap_explainer.py,ig_explainer.py,error_analysis.py,evolution_tracker.py}`, `src/evaluation/trajectory_and_confusion.py`, `notebooks/02_xai_analysis.ipynb`, `outputs/reports/` | **Nguyễn Tấn Duy** |
+| **WP04** | **XAI Integration & Evaluation** | `T0401` – `T0403` | `src/xai/{shap_explainer.py,ig_explainer.py}`, `src/evaluation/trajectory_and_confusion.py`, `notebooks/02_xai_analysis.ipynb`, `outputs/reports/` | **Nguyễn Tấn Duy** |
 | **WP05** | **Observatory Backend & Web UI** | `T0501`, `T0502`, `T0504` | `src/app/` (FastAPI, ONNX/PyTorch engines, Admission Control), `web/src/` (React 19 + ECharts), `scripts/prepare_observatory_assets.py` | **Nguyễn Công Trí** |
 | **WP06** | **MLOps, Ablation, CI/Docker & Docs** | `T0503`, `T0601` – `T0604` | `Dockerfile`, `.dockerignore`, `deploy/`, `.github/workflows/v4-docker-verify.yml`, `dvc.yaml`, `scripts/{ablation.sh,deploy_vps.sh,benchmark_runtime.py,sync_dagshub.py}`, `run_ablation.py`, `configs/default.yaml`, `README.md`, `docs/` | **Nguyễn Công Trí** & **Đinh Thái Toàn** |
 
