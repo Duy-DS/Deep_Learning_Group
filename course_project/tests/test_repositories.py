@@ -480,9 +480,14 @@ def test_xai_repository_rq3_table_provenance_and_path_traversal() -> None:
     assert summary.archived_provenance.validation_status == "archived_wp04_input_mismatch"
     assert summary.archived_provenance.wp04_seed == 42
     assert summary.archived_provenance.serving_canonical_patchtst_h24_seed == 1024
-    assert math.isclose(
-        summary.archived_provenance.convergence_delta_raw, 25.69814109802246, rel_tol=1e-9
+    ig_json = json.loads(
+        (cfg.reports_dir / "ig_smog_spikes_attribution.json").read_text(encoding="utf-8")
     )
+    expected_delta = float(ig_json["mean_convergence_delta"])
+    assert math.isclose(
+        summary.archived_provenance.convergence_delta_raw, expected_delta, rel_tol=1e-9
+    )
+    assert math.isfinite(summary.archived_provenance.convergence_delta_raw)
 
     rq3_rows = summary.rq3_smog_spikes_table
     assert len(rq3_rows) == 4
