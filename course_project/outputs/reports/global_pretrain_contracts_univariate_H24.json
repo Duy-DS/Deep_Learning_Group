@@ -10,21 +10,21 @@
       2026
     ],
     "mse_per_seed": [
-      0.936745,
-      0.905959,
-      0.931519
+      0.94763,
+      0.931961,
+      0.977496
     ],
     "mae_per_seed": [
-      0.644524,
-      0.644441,
-      0.64906
+      0.655103,
+      0.651052,
+      0.660221
     ],
-    "mse_mean": 0.924741,
-    "mse_std": 0.013451156381516083,
-    "mae_mean": 0.6460083333333334,
-    "mae_std": 0.002158120221138943,
+    "mse_mean": 0.9523623333333333,
+    "mse_std": 0.018888361325312356,
+    "mae_mean": 0.6554586666666666,
+    "mae_std": 0.003751667569968786,
     "checkpoint_path": "outputs/checkpoints/global/lstm_univariate_H24_pretrained.pt",
-    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=PeakShapeLoss, val=balanced_dev) | RMSE=0.961609±0.008586"
+    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=peak_shape, val=balanced_dev) | RMSE=0.975843±0.011832"
   },
   {
     "experiment_id": "WP03_PRETRAIN_DLINEAR_UNIVARIATE_H24",
@@ -37,21 +37,21 @@
       2026
     ],
     "mse_per_seed": [
-      0.850362,
-      0.848384,
-      0.850062
+      0.845511,
+      0.847708,
+      0.84616
     ],
     "mae_per_seed": [
-      0.606938,
-      0.607683,
-      0.607132
+      0.605996,
+      0.608172,
+      0.605791
     ],
-    "mse_mean": 0.8496026666666666,
-    "mse_std": 0.000870387397784556,
-    "mae_mean": 0.607251,
-    "mae_std": 0.0003155703830632134,
+    "mse_mean": 0.8464596666666667,
+    "mse_std": 0.0009216117524327822,
+    "mae_mean": 0.606653,
+    "mae_std": 0.0010773507630603603,
     "checkpoint_path": "outputs/checkpoints/global/dlinear_univariate_H24_pretrained.pt",
-    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=PeakShapeLoss, val=balanced_dev) | RMSE=0.921739±0.000578"
+    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=peak_shape, val=balanced_dev) | RMSE=0.920032±0.000614"
   },
   {
     "experiment_id": "WP03_PRETRAIN_INFORMER_UNIVARIATE_H24",
@@ -64,21 +64,21 @@
       2026
     ],
     "mse_per_seed": [
-      0.887624,
-      0.866317,
-      0.875632
+      0.853118,
+      0.872661,
+      0.864589
     ],
     "mae_per_seed": [
-      0.603368,
-      0.601735,
-      0.608443
+      0.600072,
+      0.608394,
+      0.603962
     ],
-    "mse_mean": 0.8765243333333332,
-    "mse_std": 0.008721401123417918,
-    "mae_mean": 0.6045153333333334,
-    "mae_std": 0.00285617416991484,
+    "mse_mean": 0.8634560000000001,
+    "mse_std": 0.008018519356256897,
+    "mae_mean": 0.6041426666666667,
+    "mae_std": 0.0033998432643611762,
     "checkpoint_path": "outputs/checkpoints/global/informer_univariate_H24_pretrained.pt",
-    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=PeakShapeLoss, val=balanced_dev) | RMSE=0.936217±0.005702"
+    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=peak_shape, val=balanced_dev) | RMSE=0.929213±0.005287"
   },
   {
     "experiment_id": "WP03_PRETRAIN_PATCHTST_UNIVARIATE_H24",
@@ -91,20 +91,20 @@
       2026
     ],
     "mse_per_seed": [
-      0.839367,
-      0.824053,
-      0.822762
+      0.844708,
+      0.835803,
+      0.841753
     ],
     "mae_per_seed": [
-      0.597216,
-      0.605971,
-      0.606764
+      0.605163,
+      0.607989,
+      0.609673
     ],
-    "mse_mean": 0.8287273333333333,
-    "mse_std": 0.00754181898188728,
-    "mae_mean": 0.603317,
-    "mae_std": 0.004326188699845026,
+    "mse_mean": 0.8407546666666667,
+    "mse_std": 0.003703355085444688,
+    "mae_mean": 0.6076083333333333,
+    "mae_std": 0.0018607714051495526,
     "checkpoint_path": "outputs/checkpoints/global/patchtst_univariate_H24_pretrained.pt",
-    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=PeakShapeLoss, val=balanced_dev) | RMSE=0.910335±0.005065"
+    "extra_notes": "WP03 Pre-training v2 (univariate, D=1, L=96, H=24, loss=peak_shape, val=balanced_dev) | RMSE=0.916925±0.002474"
   }
 ]

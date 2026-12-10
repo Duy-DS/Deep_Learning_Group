@@ -77,6 +77,7 @@ class V7GitHygieneVerifier:
         "course_project/.env",
         "course_project/.env.local",
         "course_project/.dvc/config.local",
+        "course_project/model_v3/leak.txt",
     )
 
     PROHIBITED_SUFFIXES: Sequence[str] = (".pt", ".pth", ".onnx", ".parquet", ".pyc")
@@ -88,6 +89,7 @@ class V7GitHygieneVerifier:
         "course_project/outputs/onnx/",
         "course_project/outputs/web_cache/",
         "course_project/outputs/extracted_backup_",
+        "course_project/model_v3/",
         "course_project/output_train.log",
         "course_project/.dvc/config.local",
         ".dvc/config.local",

@@ -44,6 +44,7 @@ web/.vite
 
 # Heavy datasets, checkpoints, ONNX artifacts, web caches & logs (mounted at runtime)
 data/
+model_v3/
 outputs/checkpoints/
 outputs/onnx/
 outputs/web_cache/

@@ -22,7 +22,7 @@
    - [Tầng 2 — Chi tiết (Level 2: Pipeline, DVC/DagsHub, ONNX Serving & Observatory SPA)](#22-tầng-2--góc-nhìn-chi-tiết-level-2-data-model-pipeline-dvcdagshub-onnx-serving--observatory-spa)
    - [Tầng 3 — Trọng tâm (Level 3: SOTA, XAI & Runtime Guardrails)](#23-tầng-3--góc-nhìn-trọng-tâm-level-3-sota-xai--runtime-guardrails)
 3. [Cấu trúc Kho lưu trữ (Repository Structure)](#-3-cấu-trúc-kho-lưu-trữ-repository-structure)
-4. [Thiết lập Thực nghiệm, Minh bạch Phiên bản (v3 vs. Tier 0 v2) & Kết quả Đối chứng (RQ1–RQ3)](#-4-thiết-lập-thực-nghiệm-minh-bạch-phiên-bản-v3-vs-tier-0-v2--kết-quả-đối-chứng-rq1rq3)
+4. [Thiết lập Thực nghiệm & Kết quả Đối chứng Chính thức (`v3`, `RQ1`–`RQ3`)](#-4-thiết-lập-thực-nghiệm--kết-quả-đối-chứng-chính-thức-v3-rq1rq3)
 5. [MLOps, DVC & DagsHub (v3 Single Source of Truth)](#-5-mlops-dvc--dagshub-v3-single-source-of-truth)
 6. [Hướng dẫn Cài đặt, Vận hành 3 Cấp, Docker, CI 2-Job & Live VPS (`https://pm25.joiboi.app`)](#-6-hướng-dẫn-cài-đặt-vận-hành-3-cấp-docker-ci-2-job--live-vps)
 7. [Quy chuẩn Kỹ thuật, Git & Hệ thống Bằng chứng (Evidence-Driven)](#-7-quy-chuẩn-kỹ-thuật-git--hệ-thống-bằng-chứng-evidence-driven)
@@ -228,8 +228,8 @@ DL-Sgu/
     │   ├── 01_eda.ipynb & 02_xai_analysis.ipynb    # EDA WP01 & Phân tích XAI WP04
     │   ├── colab/ & kaggle/                        # Notebook huấn luyện GPU & smoke test đám mây
     ├── outputs/
-    │   ├── ablation/                   # Báo cáo CSV/JSON/MD nhẹ cho Tier 0 (hiện đang giữ bản v2)
-    │   ├── reports/                    # 10 PNG XAI WP04, JSON SHAP/IG, CSV Fine-tune & champion_registry.json
+    │   ├── ablation/                   # Báo cáo CSV/JSON/MD nhẹ bản v3 chính thức (khớp 100% dvc.lock) cho Tier 0
+    │   ├── reports/                    # Báo cáo v3 chính thức (khớp dvc.lock), 10 PNG XAI/RQ3, SHAP/IG v3 & champion_registry.json v3
     │   ├── checkpoints/                # [DVC PULL — GITIGNORED] 280 .pt + 2 .joblib (88 global + 192 station)
     │   ├── onnx/                       # [GITIGNORED] 68 .onnx opset=17 & onnx_manifest.json (SHA-256)
     │   └── web_cache/                  # [GITIGNORED] telemetry_test.parquet, xai_interactive.json, smog_episodes.json
@@ -255,13 +255,13 @@ DL-Sgu/
     ├── requirements-runtime.txt        # Phụ thuộc runtime KHÔNG PyTorch (FastAPI, ONNX Runtime, Pandas, Arrow)
     ├── requirements.txt                # Phụ thuộc đầy đủ (kế thừa runtime + PyTorch, ONNX, XAI, DVC[s3], MLflow, Pytest)
     ├── train_baseline.py, training_loop.py, fine_tune.py, run_ablation.py, utils_metrics.py
-    ├── .gitignore & .env.example       # Bảo vệ V7 (chặn *.pt, *.onnx, *.parquet, *.pyc, .env, .dvc/config.local)
+    ├── .gitignore & .env.example       # Bảo vệ V7 (chặn *.pt, *.onnx, *.parquet, *.pyc, model_v3/, .env, .dvc/config.local)
     └── AGENTS.md                       # Hiến pháp vận hành dự án
 ```
 
 ---
 
-## 🧪 4. THIẾT LẬP THỰC NGHIỆM, MINH BẠCH PHIÊN BẢN (`v3` VS. TIER 0 `v2`) & KẾT QUẢ ĐỐI CHỨNG (`RQ1`–`RQ3`)
+## 🧪 4. THIẾT LẬP THỰC NGHIỆM & KẾT QUẢ ĐỐI CHỨNG CHÍNH THỨC (`v3`, `RQ1`–`RQ3`)
 
 ### 4.1. Giao thức Thực nghiệm Chuẩn Hóa & Chuẩn Đơn vị Đo
 - **Phân chia tuần tự theo mốc thời gian cố định (`src/data_pipeline/preprocess.py`):** Chia cứng trên **420,768** bản ghi PRSA gốc (`12` trạm × `35,064` giờ, `2013-03-01 00:00:00` – `2017-02-28 23:00:00`) trước mọi bước điền khuyết để ngăn rò rỉ tương lai (*Temporal Data Leakage*):
@@ -274,15 +274,16 @@ DL-Sgu/
   $$\text{RMSE}_{\mu\text{g/m}^3} = \text{RMSE}_z \times 80.6958, \quad \text{MAE}_{\mu\text{g/m}^3} = \text{MAE}_z \times 80.6958, \quad \text{MSE}_{(\mu\text{g/m}^3)^2} = \text{MSE}_z \times 6511.82$$
 
 > [!IMPORTANT]
-> **Minh bạch Nguồn gốc & Phiên bản Số liệu (Provenance Transparency — CRITICAL):**
-> Kho lưu trữ hiện phân tách rõ hai nguồn số liệu để đảm bảo vừa trung thực tuyệt đối với bản chốt bảo vệ đồ án (**v3**), vừa cho phép Observatory **Tier 0** khởi động ngay trên fresh clone không cần `dvc pull`:
-> 1. **Nguồn Chuẩn Duy Nhất — Phiên bản `v3` (DagsHub DVC S3 / `dvc.lock` / [`DOWNLOAD_CHECKPOINTS_V3.md`](./docs/guides/DOWNLOAD_CHECKPOINTS_V3.md) / [`DEFENSE_NOTES_261202.md`](./docs/thesis/DEFENSE_NOTES_261202.md)):**
+> **Đồng bộ Nguồn Chuẩn Duy Nhất (`v3` Single Source of Truth — Git Tier 0 = DagsHub DVC S3):**
+> Toàn bộ báo cáo nhẹ phục vụ Observatory **Tier 0 Zero-Mount** (`outputs/ablation/` & `outputs/reports/`) trên nhánh `main` đã được đồng bộ **100% lên bản chốt `v3`** khớp trực tiếp `dvc.lock` ([`DOWNLOAD_CHECKPOINTS_V3.md`](./docs/guides/DOWNLOAD_CHECKPOINTS_V3.md) & [`DEFENSE_NOTES_261202.md`](./docs/thesis/DEFENSE_NOTES_261202.md)):
+> 1. **Ablation, Pretrain, Fine-tune 4 chiến lược Cách B & Champion Registry (`v3` — khớp MD5 `dvc.lock`):**
 >    - **`DLinear` (Champion MSE 4 mốc đa biến):** `H=24` MSE **`0.812747`** (`± 0.002156`), `H=48` **`1.111771`**, `H=96` **`1.386860`**, `H=192` **`1.476717`**.
->    - **`PatchTST` (`multivariate_H24` — Champion MAE & Bắt đỉnh):** MSE **`0.837056`** (`± 0.056758`), MAE **`0.58193`** (`46.96 ± 1.14 µg/m³`), Peak Capture **`0.7276`** (`72.76%`); đồng thời là Champion `univariate_H24` (MSE **`0.840755`**).
-> 2. **Báo cáo Tier 0 nhẹ đang commit trực tiếp trên Git (`outputs/ablation/` & `outputs/reports/`):**
->    - Các tệp `outputs/ablation/*.csv`, `outputs/reports/before_vs_after_*.csv`, `shap_global_importance.json`, `ig_smog_spikes_attribution.json` (`delta = 0.060633`) và 10 ảnh PNG XAI hiện là **bộ báo cáo v2 cục bộ** (`DLinear H24 MSE = 0.820924 ± 0.014675`, `PatchTST H24 MSE = 0.847124 ± 0.050681`, `MAE = 0.586496 ± 0.011333`, `Peak Capture = 0.7401`).
->    - Tệp `outputs/reports/champion_registry.json` hiện là bản tạm thời từ commit `e1f72d7` (**v1 baseline**, `DLinear H24 MSE = 0.868776`) để giữ tương thích khởi động Tier 0.
->    - **Lộ trình đồng bộ sau merge:** Khi thành viên/CI chạy `dvc pull` từ DagsHub S3, khởi tạo không phá hủy `data/preprocess/standard_scaler.pkl` 30 cột (xem Bước 4 Mục 6.2 — không chạy `preprocess.py` đè CSV DVC), đồng bộ bộ báo cáo CSV/JSON/PNG **v3** từ kho DagsHub vào `outputs/ablation/` & `outputs/reports/`, rồi chạy `python scripts/prepare_observatory_assets.py --course-project-dir .` để tái xuất 68 mô hình ONNX **v3** cập nhật lên VPS `https://pm25.joiboi.app`.
+>    - **`PatchTST` (`multivariate_H24` — Champion MAE & Bắt đỉnh):** MSE **`0.837056`** (`± 0.056758`), MAE **`0.581930`** (`46.96 ± 1.14 µg/m³`), Peak Capture **`0.7276`** (`72.76%`); đồng thời là Champion `univariate_H24` (MSE **`0.840755`**).
+>    - Bao gồm đầy đủ `champion_registry.json` v3, `mlops_sync_summary.json`, `finetune_strategy_benchmark_{summary,by_station}_multivariate_H24.csv`.
+> 2. **XAI `v3` Scaled (`PatchTST`, `input_scaled=True`) & Lưu trữ WP04 RQ3:**
+>    - `outputs/reports/shap_global_importance.json`, `outputs/reports/ig_smog_spikes_attribution.json` (`mean_convergence_delta = 3.24e-07`, `input_scaled = True`) cùng 8 ảnh `shap_*.png` / `ig_*.png` bản `v3` và 2 ảnh đối chứng `rq3_*.png` (đủ danh sách trắng 10 PNG cho Tab 2 XAI Lab).
+> 3. **Artifacts nhị phân nặng (ngoài Git — V7 Hygiene):**
+>    - `280` checkpoint `.pt` + `2` scaler `.joblib` + dữ liệu `data/` được kéo qua `dvc pull` (hoặc đồng bộ nội bộ ngoài Git như `model_v3/`, đã bị `.gitignore`/V7 chặn tuyệt đối), sau đó khởi tạo không phá hủy `data/preprocess/standard_scaler.pkl` 30 cột (Bước 4 Mục 6.2) và chạy `python scripts/prepare_observatory_assets.py --course-project-dir .` để xuất 68 ONNX **v3** + `web_cache/` cho Tier 1 / VPS `https://pm25.joiboi.app`.
 
 ---
 
@@ -321,21 +322,12 @@ DL-Sgu/
 
 ---
 
-### 4.3. Đối chiếu Bộ Báo cáo Tier 0 Đang Commit Trên Git (`outputs/ablation/` & `outputs/reports/` — Bản `v2` & WP04)
+### 4.3. Gói Báo cáo Tier 0 Đang Commit Trên Git (`outputs/ablation/` & `outputs/reports/` — Đồng bộ `v3` & WP04 RQ3)
 
-Để Tab **Model Arena** (`GET /api/arena/metrics`) và **XAI Lab** (`GET /api/xai/summary`) chạy ngay ở chế độ **Tier 0 Zero-Mount** (không cần `dvc pull`), các tệp nhẹ sau đang được commit trực tiếp trên Git (phiên bản **v2** trước đợt tinh chỉnh `v3` trên DagsHub):
-
-| Mốc Horizon (`outputs/ablation/ablation2_*.csv` — Bản `v2`) | DLinear MSE (`mean ± std`) | PatchTST MSE (`mean ± std`) | PatchTST MAE (`mean ± std`) | PatchTST PeakCap | Informer MSE (`mean ± std`) | LSTM MSE (`mean ± std`) |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **24h** | **`0.820924 ± 0.014675`** | `0.847124 ± 0.050681` | **`0.586496 ± 0.011333`** | **`0.7401`** | `0.947269 ± 0.086546` | `1.222648 ± 0.137239` |
-| **48h** | **`1.110468 ± 0.000468`** | `1.276247 ± 0.023507` | `0.764741 ± 0.004715` | `0.6977` | `1.440331 ± 0.252961` | `1.377658 ± 0.117815` |
-| **96h** | **`1.381296 ± 0.048601`** | `1.431977 ± 0.097019` | `0.872544 ± 0.003439` | **`0.6386`** | `1.443160 ± 0.245367` | `1.460400 ± 0.056585` |
-| **192h** | `1.477078 ± 0.023303` | **`1.461114 ± 0.006120`** | **`0.924285 ± 0.013205`** | **`0.4941`** | `1.575506 ± 0.159898` | `1.544573 ± 0.000670` |
-
-- **Ablation 1 (Bản `v2` trên Git):** `DLinear` đa biến giảm `3.38%` MSE (`0.849603 -> 0.820924`); `PatchTST` đa biến giảm `2.79%` MAE (`0.603317 -> 0.586496`).
-- **Ablation 3 (Bản `v2` trên Git):** `H=96` `ProbSparse` giảm `10.09%` RMSE, nhanh `1.20x`, tiết kiệm `12.45%` VRAM; `H=192` nhanh `1.09x`, tiết kiệm `9.55%` VRAM.
-- **Fine-tune `H=24` (`outputs/reports/before_vs_after_by_model_multivariate_H24.csv`, bản `v2` `freeze_backbone=True`):** `DLinear` `2/12` trạm (`+0.081%` MSE), `PatchTST` `1/12` (`-0.104%` MSE, `+0.119%` MAE), `Informer` `0/12`, `LSTM` `0/12` (đây chính là tiền đề dẫn đến bước đột phá **4 chiến lược Cách B `T0304`** ở bản `v3`).
-- **Lưu trữ WP04 Smog Spikes (`docs/reports/WP04_Summary_261123_2140.md`, provenance `wp04_legacy_unscaled_pm25`):** Trên Cohort B (`1,021` cửa sổ trượt `any(y[0:24] > 150 µg/m³)`), `PatchTST` đa biến cải thiện đỉnh ở `H=12h` (**`+2.75%` MAE**, **`+2.83%` RMSE**); `outputs/reports/shap_global_importance.json` & `ig_smog_spikes_attribution.json` (`delta = 0.060633`) cùng 10 ảnh PNG XAI phục vụ trực tiếp Tab 2 XAI Lab.
+Để Tab **Model Arena** (`GET /api/arena/metrics`) và **XAI Lab** (`GET /api/xai/summary`) chạy ngay ở chế độ **Tier 0 Zero-Mount** (không cần `dvc pull`), toàn bộ `39` tệp báo cáo nhẹ bản **`v3`** (`~1.77 MiB`) đã được theo dõi trực tiếp trên Git:
+- **5 tệp Ablation `v3` (`outputs/ablation/`):** `ablation1..3`, `ablation_contracts.json`, `ablation_report_summary.md` — **khớp MD5 100%** với `dvc.lock` và khớp toàn bộ bảng **Mục 4.2**.
+- **24 tệp CSV/JSON Metrics & MLOps `v3` (`outputs/reports/`):** 15 tệp `global_pretrain_{summary,runs,contracts}_*`, 3 tệp `before_vs_after_*_H24` (`benchmark_best_val`: `DLinear 6/12` `+0.282%` MSE / `+0.811%` MAE, `Informer 6/12` `+1.766%` MAE, `PatchTST 2/12` `+0.115%` MAE, `LSTM 1/12`), 2 tệp `finetune_strategy_benchmark_*_H24.csv`, `champion_registry.json` v3, `mlops_sync_summary.json`, cùng `shap_global_importance.json` & `ig_smog_spikes_attribution.json` (`PatchTST`, `input_scaled = True`, `mean_convergence_delta = 3.24e-07`).
+- **10 ảnh PNG danh sách trắng (`outputs/reports/`):** 8 ảnh `shap_*.png` / `ig_*.png` bản **`v3`** + 2 ảnh đối chứng `rq3_*.png` của WP04 (`docs/reports/WP04_Summary_261123_2140.md` Cohort B `1,021` cửa sổ trượt: `PatchTST` đa biến cải thiện đỉnh ở `H=12h` với **`+2.75%` MAE**, **`+2.83%` RMSE**).
 
 ---
 

@@ -10,20 +10,20 @@
       2026
     ],
     "mse_per_seed": [
-      1.454359,
-      1.64215,
-      1.578379
+      1.675958,
+      1.530737,
+      1.656396
     ],
     "mae_per_seed": [
-      0.915537,
-      0.947264,
-      0.901517
+      0.941734,
+      0.975444,
+      0.919203
     ],
-    "mse_mean": 1.5582960000000001,
-    "mse_std": 0.07796948158093654,
-    "mae_mean": 0.9214393333333334,
-    "mae_std": 0.019136791029033276,
+    "mse_mean": 1.6210303333333334,
+    "mse_std": 0.06434455425977315,
+    "mae_mean": 0.9454603333333332,
+    "mae_std": 0.023110988588884624,
     "checkpoint_path": "outputs/checkpoints/global/informer_full_multivariate_H192_pretrained.pt",
-    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=192, loss=PeakShapeLoss, val=balanced_dev) | RMSE=1.247923±0.038445"
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=192, loss=peak_shape, val=balanced_dev) | RMSE=1.272943±0.031159"
   }
 ]
