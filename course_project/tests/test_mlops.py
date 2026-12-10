@@ -718,7 +718,7 @@ def test_resolve_dvc_executable_finds_venv_sibling(
 def test_gdrive_upload_skips_without_noninteractive_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Thiếu credentials thì bỏ qua upload và không khởi tạo OAuth tương tác."""
+    """Upload Google Drive bị vô hiệu hóa chủ đích (từ 2ae2ee4), trả về [] và không gọi input()."""
     import builtins
     import src.utils.exp_backup as exp_backup
 
@@ -730,6 +730,7 @@ def test_gdrive_upload_skips_without_noninteractive_credentials(
         "GDRIVE_OAUTH_TOKEN",
     ):
         monkeypatch.delenv(key, raising=False)
+
     def fail_if_input_called(*args: object, **kwargs: object) -> None:
         pytest.fail("Backup Google Drive không được yêu cầu nhập dữ liệu tương tác.")
 
@@ -743,17 +744,16 @@ def test_gdrive_upload_skips_without_noninteractive_credentials(
     result = manager.upload_to_gdrive([tmp_path / "backup.zip"])
 
     assert result == []
-    assert "[SKIP] Không tìm thấy Google Drive non-interactive credentials" in capsys.readouterr().out
+    assert "[SKIP] Kết nối Google Drive đang tạm tắt" in capsys.readouterr().out
 
 
 def test_gdrive_upload_refreshes_oauth_token_without_browser(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """OAuth refresh token phải refresh qua Request mà không gọi luồng trình duyệt."""
+    """Dù đặt OAuth env vars, upload_to_gdrive vẫn giữ chế độ tắt cục bộ và không gọi SDK Google."""
     import sys
     import types
     import src.utils.exp_backup as exp_backup
-    monkeypatch.setattr(exp_backup, "load_env_file", lambda *args, **kwargs: {})
 
     for key in ("GDRIVE_SERVICE_ACCOUNT_JSON", "GDRIVE_OAUTH_TOKEN"):
         monkeypatch.delenv(key, raising=False)
@@ -770,28 +770,8 @@ def test_gdrive_upload_refreshes_oauth_token_without_browser(
         def refresh(self, request: object) -> None:
             calls["refresh_request"] = request
 
-    class FakeRequest:
-        pass
-
-    class FakeMediaFileUpload:
-        def __init__(self, path: str, **kwargs: object) -> None:
-            calls["media_path"] = path
-
-    class FakeFiles:
-        def create(self, **kwargs: object) -> "FakeFiles":
-            calls["create_kwargs"] = kwargs
-            return self
-
-        def execute(self) -> dict[str, str]:
-            return {"id": "uploaded-id"}
-
-    class FakeDriveService:
-        def files(self) -> FakeFiles:
-            return FakeFiles()
-
-    def fake_build(*args: object, **kwargs: object) -> FakeDriveService:
+    def fake_build(*args: object, **kwargs: object) -> None:
         calls["build_kwargs"] = kwargs
-        return FakeDriveService()
 
     google_module = types.ModuleType("google")
     google_module.__path__ = []  # type: ignore[attr-defined]
@@ -800,7 +780,7 @@ def test_gdrive_upload_refreshes_oauth_token_without_browser(
     transport_module = types.ModuleType("google.auth.transport")
     transport_module.__path__ = []  # type: ignore[attr-defined]
     requests_module = types.ModuleType("google.auth.transport.requests")
-    requests_module.Request = FakeRequest  # type: ignore[attr-defined]
+    requests_module.Request = object  # type: ignore[attr-defined]
     oauth2_module = types.ModuleType("google.oauth2")
     oauth2_module.__path__ = []  # type: ignore[attr-defined]
     credentials_module = types.ModuleType("google.oauth2.credentials")
@@ -812,7 +792,7 @@ def test_gdrive_upload_refreshes_oauth_token_without_browser(
     discovery_module = types.ModuleType("googleapiclient.discovery")
     discovery_module.build = fake_build  # type: ignore[attr-defined]
     http_module = types.ModuleType("googleapiclient.http")
-    http_module.MediaFileUpload = FakeMediaFileUpload  # type: ignore[attr-defined]
+    http_module.MediaFileUpload = object  # type: ignore[attr-defined]
     fake_modules = {
         "google": google_module,
         "google.auth": auth_module,
@@ -834,11 +814,9 @@ def test_gdrive_upload_refreshes_oauth_token_without_browser(
 
     uploaded = manager.upload_to_gdrive([backup_file])
 
-    assert uploaded == ["uploaded-id"]
-    assert isinstance(calls["refresh_request"], FakeRequest)
-    credential_kwargs = calls["credential_kwargs"]
-    assert credential_kwargs["refresh_token"] == "refresh-token"  # type: ignore[index]
-    assert calls["build_kwargs"]["cache_discovery"] is False  # type: ignore[index]
+    assert uploaded == []
+    assert calls == {}
+    assert "[SKIP] Kết nối Google Drive đang tạm tắt" in capsys.readouterr().out
     assert "google.colab.auth" not in sys.modules
     assert "kaggle_secrets" not in sys.modules
 
@@ -850,7 +828,7 @@ def test_gdrive_upload_supports_noninteractive_service_account_and_access_token(
     credential_kind: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Service Account JSON/path và access token khởi tạo client mà không mở OAuth prompt."""
+    """Dù cấu hình Service Account hay access token, upload_to_gdrive vẫn tắt an toàn (local-only)."""
     import sys
     import types
     import json as json_module
@@ -879,60 +857,20 @@ def test_gdrive_upload_supports_noninteractive_service_account_and_access_token(
 
     calls: dict[str, object] = {}
 
-    class FakeCredentials:
-        def __init__(self, **kwargs: object) -> None:
-            calls["oauth_credentials"] = kwargs
-
-    class FakeServiceAccountCredentials:
-        @staticmethod
-        def from_service_account_info(info: dict[str, object], **kwargs: object) -> object:
-            calls["service_account_info"] = info
-            return FakeServiceAccountCredential()
-
-        @staticmethod
-        def from_service_account_file(path: str, **kwargs: object) -> object:
-            calls["service_account_path"] = path
-            return FakeServiceAccountCredential()
-
-    class FakeServiceAccountCredential:
-        def refresh(self, request: object) -> None:
-            calls["service_account_refresh_request"] = request
-
-    class FakeRequest:
-        pass
-
-    class FakeMediaFileUpload:
-        def __init__(self, path: str, **kwargs: object) -> None:
-            calls["media_path"] = path
-
-    class FakeFiles:
-        def create(self, **kwargs: object) -> "FakeFiles":
-            return self
-
-        def execute(self) -> dict[str, str]:
-            return {"id": "noninteractive-id"}
-
-    class FakeDriveService:
-        def files(self) -> FakeFiles:
-            return FakeFiles()
-
-    def fake_build(*args: object, **kwargs: object) -> FakeDriveService:
-        calls["build_credentials"] = kwargs["credentials"]
-        return FakeDriveService()
+    def fake_build(*args: object, **kwargs: object) -> None:
+        calls["build_credentials"] = kwargs.get("credentials")
 
     modules = {
         "google": types.ModuleType("google"),
         "google.auth": types.ModuleType("google.auth"),
         "google.auth.transport": types.ModuleType("google.auth.transport"),
-        "google.auth.transport.requests": types.SimpleNamespace(Request=FakeRequest),
+        "google.auth.transport.requests": types.SimpleNamespace(Request=object),
         "google.oauth2": types.ModuleType("google.oauth2"),
-        "google.oauth2.credentials": types.SimpleNamespace(Credentials=FakeCredentials),
-        "google.oauth2.service_account": types.SimpleNamespace(
-            Credentials=FakeServiceAccountCredentials
-        ),
+        "google.oauth2.credentials": types.SimpleNamespace(Credentials=object),
+        "google.oauth2.service_account": types.SimpleNamespace(Credentials=object),
         "googleapiclient": types.ModuleType("googleapiclient"),
         "googleapiclient.discovery": types.SimpleNamespace(build=fake_build),
-        "googleapiclient.http": types.SimpleNamespace(MediaFileUpload=FakeMediaFileUpload),
+        "googleapiclient.http": types.SimpleNamespace(MediaFileUpload=object),
     }
     for module_name in ("google", "google.auth", "google.auth.transport", "google.oauth2", "googleapiclient"):
         modules[module_name].__path__ = []  # type: ignore[attr-defined]
@@ -944,17 +882,11 @@ def test_gdrive_upload_supports_noninteractive_service_account_and_access_token(
     manager = exp_backup.ExperimentBackupManager(project_root=tmp_path)
     uploaded = manager.upload_to_gdrive([backup_file])
 
-    assert uploaded == ["noninteractive-id"]
-    assert calls["build_credentials"] is not None
-    assert "accounts.google.com/o/oauth2/auth" not in capsys.readouterr().out
-    if credential_kind == "service_account_json":
-        assert calls["service_account_info"]["project_id"] == "unit-test"  # type: ignore[index]
-    elif credential_kind == "service_account_path":
-        assert calls["service_account_path"] == str(credentials_path)
-    else:
-        assert calls["oauth_credentials"]["token"] == "unit-test-access-token"  # type: ignore[index]
-    if credential_kind.startswith("service_account"):
-        assert isinstance(calls["service_account_refresh_request"], FakeRequest)
+    out = capsys.readouterr().out
+    assert uploaded == []
+    assert calls == {}
+    assert "[SKIP] Kết nối Google Drive đang tạm tắt" in out
+    assert "accounts.google.com/o/oauth2/auth" not in out
 
 
 def test_gdrive_upload_swallows_refresh_and_upload_errors(
@@ -1079,7 +1011,7 @@ def test_gdrive_upload_does_not_use_environment_file_credentials(
     )
     assert "GDRIVE_OAUTH_TOKEN" not in os.environ
     assert manager.upload_to_gdrive([]) == []
-    assert "[SKIP] Không tìm thấy Google Drive non-interactive credentials" in capsys.readouterr().out
+    assert "[SKIP] Kết nối Google Drive đang tạm tắt" in capsys.readouterr().out
 
 
 def test_experiment_syncer_compact_mode_logs_single_run_with_epoch_curve_and_manifest(
