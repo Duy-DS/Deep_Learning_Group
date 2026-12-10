@@ -410,14 +410,48 @@ jobs:
           from src.app.config import ObservatoryConfig
 
           s1_path = cp_dir / "data" / "preprocess" / "standard_scaler.pkl"
-          if not s1_path.exists():
-              train_csv = cp_dir / "data" / "preprocess" / "train.csv"
-              assert train_csv.exists(), f"Missing DVC-pulled {train_csv}"
-              pres_mean = float(
-                  pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean()
+          s2_path = cp_dir / "outputs" / "checkpoints" / "global" / "scaler_12stations_multivariate.joblib"
+          train_csv = cp_dir / "data" / "preprocess" / "train.csv"
+          assert train_csv.exists(), f"Missing DVC-pulled {train_csv}"
+          assert s2_path.exists(), f"Missing DVC-pulled {s2_path}"
+
+          s2_obj = joblib.load(s2_path)
+          s2_cols = list(getattr(s2_obj, "feature_names_in_", []))
+          s2_pres_mean = float(s2_obj.mean_[s2_cols.index("pres")]) if "pres" in s2_cols else 0.0
+          s2_is_physical = abs(s2_pres_mean) > 500.0
+
+          pres_mean = float(
+              pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean()
+          )
+          csv_is_physical = abs(pres_mean) > 500.0
+
+          if s2_is_physical and not csv_is_physical:
+              # DagsHub dvc.lock paired legacy s1-scaled preprocess CSVs with physical v3 s2 ->
+              # regenerate physical v3 data/preprocess/*.csv from data/raw/ to prevent double-scaling!
+              print(
+                  f"[WARN] Scale mismatch detected: s2 pres_mean={s2_pres_mean:.2f} hPa (physical v3) "
+                  f"vs train.csv pres_mean={pres_mean:.4f} (z-scored). Regenerating physical v3 CSVs from data/raw/..."
               )
-              if abs(pres_mean) > 500.0:
-                  # v3 unscaled physical train.csv -> s2 expects raw exogenous inputs, so s1 must be 30-feature identity
+              from src.data_pipeline.preprocess import run_preprocess
+
+              raw_dir = cp_dir / "data" / "raw"
+              if not list(raw_dir.glob("PRSA_Data_*.csv")):
+                  nested_dirs = sorted({p.parent for p in raw_dir.rglob("PRSA_Data_*.csv")})
+                  assert nested_dirs, f"Missing raw PRSA CSVs under {raw_dir}"
+                  raw_dir = nested_dirs[0]
+              run_preprocess(
+                  raw_dir=raw_dir,
+                  out_dir=cp_dir / "data" / "preprocess",
+                  config_path=cp_dir / "configs" / "default.yaml",
+              )
+              csv_is_physical = True
+              # run_preprocess writes a 31-col scaler; remove it so we synthesize the 30-col identity s1 below
+              if s1_path.exists():
+                  s1_path.unlink()
+
+          if not s1_path.exists():
+              if s2_is_physical:
+                  # v3 physical CSVs -> s2 expects physical exogenous inputs, so s1 must be 30-feature identity
                   scaler = StandardScaler()
                   scaler.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
                   scaler.n_features_in_ = len(S1_EXPECTED_FEATURES)
@@ -425,9 +459,9 @@ jobs:
                   scaler.mean_ = np.zeros(len(S1_EXPECTED_FEATURES), dtype=np.float64)
                   scaler.scale_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
                   scaler.var_ = np.ones(len(S1_EXPECTED_FEATURES), dtype=np.float64)
-                  mode_label = f"identity-30 (physical train.csv pres_mean={pres_mean:.2f} hPa)"
+                  mode_label = f"identity-30 (physical v3 s2 pres_mean={s2_pres_mean:.2f} hPa)"
               else:
-                  # Legacy s1-scaled train.csv -> fit 30-feature StandardScaler strictly in-memory from data/raw (NEVER overwrite data/preprocess/*.csv)
+                  # Legacy s1-scaled train.csv & legacy s2 -> fit 30-feature StandardScaler strictly in-memory from data/raw
                   from src.data_pipeline.preprocess import (
                       causal_impute_splits,
                       encode_features,
@@ -446,11 +480,11 @@ jobs:
                   )
                   scaler = StandardScaler()
                   scaler.fit(encoded["train"][list(S1_EXPECTED_FEATURES)])
-                  mode_label = f"in-memory-fit-30 (z-scored train.csv pres_mean={pres_mean:.4f})"
+                  mode_label = f"in-memory-fit-30 (legacy z-scored train.csv pres_mean={pres_mean:.4f})"
 
               s1_path.parent.mkdir(parents=True, exist_ok=True)
               joblib.dump(scaler, s1_path)
-              print(f"[INFO] Synthesized {s1_path.name} ({mode_label}) without touching DVC CSVs")
+              print(f"[INFO] Synthesized {s1_path.name} ({mode_label})")
 
           bundle = AssetRegistry(ObservatoryConfig(course_project_dir=cp_dir)).load_scalers()
           assert bundle.s1_features == S1_EXPECTED_FEATURES and len(bundle.s1_features) == 30
@@ -459,7 +493,7 @@ jobs:
 
       - name: Prepare real V1/V3 mounted assets (68 ONNX + manifest + parquet + XAI cache)
         run: |
-          python course_project/scripts/prepare_observatory_assets.py --course-project-dir course_project
+          python course_project/scripts/prepare_observatory_assets.py --course-project-dir course_project --strict-xai-parity
           ls -lh course_project/outputs/onnx/onnx_manifest.json course_project/outputs/web_cache/
 
       - name: Run full pytest suite with real DVC & ONNX assets

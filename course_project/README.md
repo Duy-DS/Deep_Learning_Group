@@ -158,7 +158,7 @@ flowchart LR
 
         subgraph INF ["Nhánh C: Informer (Deterministic Serving v2/v3)"]
             I_Orig["Training: ProbSparse Attention<br/>O(L log L), factor=5, ngẫu nhiên torch.randint"]
-            I_Serv["Serving ONNX: FixedIndexProbSparseAttention<br/>Buffer index_sample cố định (seed=42) -> repeat diff 0.0"]
+            I_Serv["Serving ONNX: Deterministic ProbSparse Adapter<br/>v3 chọn FullKeyEq4ProbSparse (0.0% drift) / FixedIndexProbSparse -> repeat diff 0.0"]
             I_Orig -.->|"Tương thích cả v2 & v3 (Residual/RevIN wrappers)"| I_Serv
         end
     end
@@ -180,7 +180,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     subgraph XAI_FLOW ["🔍 PHÂN TÍCH KHÍ TƯỢNG & ĐỈNH BỤI (WP04 -> TAB 2)"]
-        Spike["🚨 Đỉnh Ô nhiễm PM2.5 > 150 µg/m3<br/>Cohort A (30 mẫu IG) & Cohort B (1,021 cửa sổ RQ3)"] --> IG["🧮 SHAP & Integrated Gradients<br/>v3 Champion delta = 2.51e-06 | Ma trận cục bộ [F x 96]"]
+        Spike["🚨 Đỉnh Ô nhiễm PM2.5 > 150 µg/m3<br/>Cohort A (30 mẫu IG) & Cohort B (1,021 cửa sổ RQ3)"] --> IG["🧮 SHAP & Integrated Gradients<br/>v3 Champion delta = 3.24e-07 | V3 agg diff = 3.73e-09 | Ma trận [15 x 96]"]
         IG --> Insight["💡 Kết luận Khí tượng:<br/>• Nghịch nhiệt pres cao & dewp tăng mạnh mùa đông<br/>• Gió lạnh Tây/Tây Bắc (wd_NW/WNW/NNW) chi phối khuếch tán"]
     end
 
@@ -421,11 +421,10 @@ bash scripts/ablation.sh
 # Bước 3: Đánh giá quỹ đạo 6h/12h/24h & Confusion Matrix
 python -m src.evaluation.trajectory_and_confusion --config configs/default.yaml --station Shunyi
 
-# Bước 4 (BẮT BUỘC trước bước xuất ONNX): Khởi tạo không phá hủy scaler s1 30 đặc trưng (`data/preprocess/standard_scaler.pkl`)
-# Lưu ý: dvc.yaml không theo dõi standard_scaler.pkl; KHÔNG chạy `src.data_pipeline.preprocess` sau `dvc pull`
-# vì sẽ ghi đè CSV của DVC và sinh scaler 31 cột bị AssetRegistry.load_scalers() từ chối.
-# Script dưới đây khớp hệt CI Job 2 (.github/workflows/v4-docker-verify.yml): tạo identity-30 cho train.csv vật lý v3,
-# hoặc fit in-memory 30 cột từ data/raw/ cho tập legacy z-score mà không chạm vào data/preprocess/*.csv.
+# Bước 4 (BẮT BUỘC trước bước xuất ONNX): Căn chỉnh thang đo s2-vs-CSV & khởi tạo scaler s1 30 đặc trưng (`data/preprocess/standard_scaler.pkl`)
+# Lưu ý: dvc.yaml không theo dõi standard_scaler.pkl; ngoài ra nếu `dvc pull` kéo CSV z-score cũ trong khi `s2` là bản vật lý v3
+# (s2 pres_mean ~ 1009.95 hPa), đoạn mã dưới đây (khớp hệt CI Job 2) sẽ tự tái tạo CSV vật lý v3 từ data/raw/ rồi sinh identity-30
+# để tránh Double-Scaling; nếu cả 2 cùng thang thì giữ nguyên CSV của DVC và không ghi đè.
 python - <<'PY'
 import sys
 from pathlib import Path
@@ -439,11 +438,23 @@ from src.app.asset_registry import AssetRegistry, S1_EXPECTED_FEATURES
 from src.app.config import ObservatoryConfig
 
 s1_path = cp_dir / "data" / "preprocess" / "standard_scaler.pkl"
+s2_path = cp_dir / "outputs" / "checkpoints" / "global" / "scaler_12stations_multivariate.joblib"
+train_csv = cp_dir / "data" / "preprocess" / "train.csv"
+s2_obj = joblib.load(s2_path)
+s2_cols = list(getattr(s2_obj, "feature_names_in_", []))
+s2_is_physical = abs(float(s2_obj.mean_[s2_cols.index("pres")])) > 500.0 if "pres" in s2_cols else False
+pres_mean = float(pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean())
+if s2_is_physical and abs(pres_mean) <= 500.0:
+    from src.data_pipeline.preprocess import run_preprocess
+    raw_dir = cp_dir / "data" / "raw"
+    if not list(raw_dir.glob("PRSA_Data_*.csv")):
+        raw_dir = sorted({p.parent for p in raw_dir.rglob("PRSA_Data_*.csv")})[0]
+    run_preprocess(raw_dir=raw_dir, out_dir=cp_dir / "data" / "preprocess", config_path=cp_dir / "configs" / "default.yaml")
+    if s1_path.exists():
+        s1_path.unlink()
 if not s1_path.exists():
-    train_csv = cp_dir / "data" / "preprocess" / "train.csv"
-    pres_mean = float(pd.read_csv(train_csv, usecols=["pres"], nrows=5000)["pres"].mean())
     scaler = StandardScaler()
-    if abs(pres_mean) > 500.0:
+    if s2_is_physical:
         scaler.feature_names_in_ = np.asarray(S1_EXPECTED_FEATURES, dtype=object)
         scaler.n_features_in_ = len(S1_EXPECTED_FEATURES)
         scaler.n_samples_seen_ = 1
