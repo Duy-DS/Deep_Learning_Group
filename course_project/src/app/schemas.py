@@ -543,7 +543,7 @@ class XAIArchivedProvenance(BaseModel):
         description="Định nghĩa tập mẫu Cohort A dùng trong phân tích Integrated Gradients.",
     )
     rq3_cohort_definition: str = Field(
-        default="any(y[0:24] > 150 µg/m³) (1,021 Smog Spike windows)",
+        default="any(y[0:24] > 150 µg/m³) (1,906 Smog Spike windows, v3)",
         description="Định nghĩa tập mẫu Cohort B dùng trong bảng đối chiếu RQ3.",
     )
 
@@ -631,7 +631,7 @@ class XAISummaryResponse(BaseModel):
     )
     rq3_smog_spikes_table: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="Bảng đối chiếu RQ3 (1.021 Smog Spikes) trích từ WP04_Summary_261123_2140.md.",
+        description="Bảng đối chiếu RQ3 (1,906 Smog Spikes, v3) trích từ WP04_Summary_261123_2140.md.",
     )
     whitelisted_figures: List[str] = Field(
         default_factory=list,

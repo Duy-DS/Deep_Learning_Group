@@ -413,7 +413,7 @@ def test_all_12_endpoints_happy_path_and_boundary_test_end(
     h12_row = next(
         row for row in xai_data["rq3_smog_spikes_table"] if row["horizon"] == 12
     )
-    assert abs(h12_row["mae_improvement_pct"] - 2.75) < 1e-6
+    assert abs(h12_row["mae_improvement_pct"] - 7.13) < 1e-6
     assert len(xai_data["whitelisted_figures"]) == 10
     assert xai_data["interactive_matrix"] is not None
 

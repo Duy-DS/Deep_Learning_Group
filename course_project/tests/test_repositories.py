@@ -504,7 +504,7 @@ def test_arena_metrics_repository_five_keys_and_series_metadata() -> None:
 
 def test_xai_repository_rq3_table_provenance_and_path_traversal() -> None:
     """
-    Review Focus #5: Kiểm tra XAIRepository đọc bảng RQ3 4 dòng (H=1,6,12,24, +2.75% tại H=12h)
+    Review Focus #5: Kiểm tra XAIRepository đọc bảng RQ3 4 dòng (H=1,6,12,24, +7.13% tại H=12h bản v3)
     trực tiếp từ docs/reports/WP04_Summary_261123_2140.md, provenance archived_wp04_input_mismatch
     và chặn tuyệt đối Path Traversal qua resolve_whitelisted_figure().
     """
@@ -531,10 +531,10 @@ def test_xai_repository_rq3_table_provenance_and_path_traversal() -> None:
     assert horizons == [1, 6, 12, 24]
 
     row_h12 = next(r for r in rq3_rows if r["horizon"] == 12)
-    assert row_h12["mae_improvement_str"] == "+2.75%"
-    assert row_h12["mae_improvement_pct"] == pytest.approx(2.75)
-    assert row_h12["multivariate_mae"] == pytest.approx(84.61)
-    assert row_h12["univariate_mae"] == pytest.approx(87.00)
+    assert row_h12["mae_improvement_str"] == "+7.13%"
+    assert row_h12["mae_improvement_pct"] == pytest.approx(7.13)
+    assert row_h12["multivariate_mae"] == pytest.approx(75.65)
+    assert row_h12["univariate_mae"] == pytest.approx(81.47)
 
     # Kiểm tra whitelist ảnh hợp lệ
     valid_fig = xai_repo.resolve_whitelisted_figure("shap_global_importance.png")

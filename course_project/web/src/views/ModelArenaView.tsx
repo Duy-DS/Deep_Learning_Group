@@ -1542,7 +1542,7 @@ export function ModelArenaView({ health }: ModelArenaViewProps) {
         <p className="mt-3 flex items-start gap-1.5 text-[11px] text-[#94A3B8]">
           <Cpu size={14} className="mt-0.5 shrink-0 text-sky-400" aria-hidden="true" />
           <span>
-            Trên toàn bộ tập test thông thường ở tầm ngắn H=24h, tác động của biến ngoại sinh ở mức khiêm tốn (thậm chí DLinear giữ nguyên ổn định đơn biến); giá trị cốt lõi của Đa biến bộc lộ rõ nhất tại các đỉnh Smog Spikes ở H=12h (xem Tab 2 Bảng RQ3: +2.75% MAE).
+            Trên toàn bộ tập test thông thường ở tầm ngắn H=24h, tác động của biến ngoại sinh ở mức khiêm tốn (thậm chí DLinear giữ nguyên ổn định đơn biến); giá trị cốt lõi của Đa biến bộc lộ rõ nhất tại các đỉnh Smog Spikes ở H=12h (xem Tab 2 Bảng RQ3: +7.13% MAE).
           </span>
         </p>
       </section>

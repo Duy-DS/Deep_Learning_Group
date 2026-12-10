@@ -113,7 +113,7 @@ const FIGURE_CATALOG: Record<string, FigureMeta> = {
     task: 'T0403',
     title: 'RQ3 Multivariate vs. Univariate MAE',
     caption:
-      'Đối chứng sai số trên 1,021 cửa sổ Smog Spikes (Cohort B) tại H=1, 6, 12, 24h; đạt đỉnh +2.75% MAE ở H=12h.',
+      'Đối chứng sai số trên 1,906 cửa sổ Smog Spikes (Cohort B, phiên bản v3) tại H=1, 6, 12, 24h; đạt đỉnh +7.13% MAE ở H=12h.',
   },
   'rq3_error_vs_meteorology.png': {
     task: 'T0403',
@@ -536,6 +536,15 @@ export function XaiLabView({ health }: XaiLabViewProps) {
   }
 
   const prov = summary.archived_provenance;
+  const peakRq3Row = summary.rq3_smog_spikes_table.reduce<
+    (typeof summary.rq3_smog_spikes_table)[number] | null
+  >(
+    (best, row) =>
+      best === null || row.mae_improvement_pct > best.mae_improvement_pct
+        ? row
+        : best,
+    null,
+  );
 
   return (
     <div className="space-y-5">
@@ -623,7 +632,7 @@ export function XaiLabView({ health }: XaiLabViewProps) {
         </div>
       </section>
 
-      {/* 2. Phân tách Tường minh Cohort A (IG 30 mẫu) vs Cohort B (RQ3 1,021 mẫu) + Bảng RQ3 */}
+      {/* 2. Phân tách Tường minh Cohort A (IG 30 mẫu) vs Cohort B (RQ3 1,906 mẫu) + Bảng RQ3 */}
       <section className="obs-panel rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
           <div className="flex items-center gap-2.5">
@@ -633,7 +642,7 @@ export function XaiLabView({ health }: XaiLabViewProps) {
                 Phân tách Hai Tập Mẫu Thực nghiệm (Cohort A vs. Cohort B) & Bảng Đối chứng RQ3
               </h3>
               <p className="text-xs text-[#94A3B8]">
-                Không đánh đồng tập mẫu Integrated Gradients (30 mẫu) với tập đánh giá quy mô lớn RQ3 (1,021 cửa sổ)
+                Không đánh đồng tập mẫu Integrated Gradients (30 mẫu) với tập đánh giá quy mô lớn RQ3 (1,906 cửa sổ)
               </p>
             </div>
           </div>
@@ -663,7 +672,7 @@ export function XaiLabView({ health }: XaiLabViewProps) {
                 Cohort B — Nghiệm thu RQ3 (T0403)
               </span>
               <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
-                N = 1,021 cửa sổ
+                N = 1,906 cửa sổ
               </span>
             </div>
             <div className="mt-2 font-mono-tabular text-xs font-semibold text-[#F1F5F9]">
@@ -680,10 +689,12 @@ export function XaiLabView({ health }: XaiLabViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
               <Table size={15} className="text-emerald-400" aria-hidden="true" />
-              Bảng Định lượng RQ3 (Cohort B · 1,021 Smog Spike windows)
+              Bảng Định lượng RQ3 (Cohort B · 1,906 Smog Spike windows, v3)
             </span>
             <span className="font-mono-tabular text-[11px] text-emerald-300">
-              Đạt đỉnh cải thiện tại H=12h (+2.75% MAE / +2.83% RMSE)
+              {peakRq3Row
+                ? `Đạt đỉnh cải thiện tại ${peakRq3Row.horizon_label} (${peakRq3Row.mae_improvement_str} MAE / ${peakRq3Row.rmse_improvement_str} RMSE)`
+                : 'Đạt đỉnh cải thiện tại H=12h (+7.13% MAE / +4.31% RMSE)'}
             </span>
           </div>
 

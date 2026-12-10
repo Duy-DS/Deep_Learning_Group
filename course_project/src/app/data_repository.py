@@ -1539,7 +1539,7 @@ class XAIRepository:
     Kho dữ liệu phục vụ Tab 2 XAI Glass-Box Lab (lưu trữ WP04 đóng băng 100% + bản tái lập tương tác).
 
     Chịu trách nhiệm:
-    - Đọc trực tiếp bảng đối chiếu RQ3 (4 dòng `H=1, 6, 12, 24`, `+2.75%` tại `H=12h`)
+    - Đọc trực tiếp bảng đối chiếu RQ3 (4 dòng `H=1, 6, 12, 24`, `+7.13%` tại `H=12h` bản `v3`)
       từ `docs/reports/WP04_Summary_261123_2140.md`.
     - Cung cấp hồ sơ kiểm toán `XAIArchivedProvenance` (`validation_status = "archived_wp04_input_mismatch"`).
     - Nạp tùy chọn `web_cache/xai_interactive.json` kèm `XAIReconstructionProvenance`.
@@ -1717,7 +1717,7 @@ class XAIRepository:
                 "phản ánh biên độ đầu vào pm2.5 chưa qua chuẩn hóa z-score của kịch bản WP04 gốc."
             ),
             ig_cohort_definition="y[:, 0] > 150 µg/m³ (30 Smog Spikes vs 30 Normal)",
-            rq3_cohort_definition="any(y[0:24] > 150 µg/m³) (1,021 Smog Spike windows)",
+            rq3_cohort_definition="any(y[0:24] > 150 µg/m³) (1,906 Smog Spike windows, v3)",
         )
 
         interactive_matrix: Optional[Dict[str, Any]] = None
