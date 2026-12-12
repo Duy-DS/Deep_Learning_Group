@@ -1,0 +1,110 @@
+[
+  {
+    "experiment_id": "WP03_PRETRAIN_LSTM_MULTIVARIATE_H48",
+    "model_name": "LSTM",
+    "station_id": "ALL_12_STATIONS",
+    "horizon": 48,
+    "seeds": [
+      42,
+      1024,
+      2026
+    ],
+    "mse_per_seed": [
+      1.330487,
+      1.353431,
+      1.378499
+    ],
+    "mae_per_seed": [
+      0.82728,
+      0.858726,
+      0.868341
+    ],
+    "mse_mean": 1.354139,
+    "mse_std": 0.01960720928638237,
+    "mae_mean": 0.851449,
+    "mae_std": 0.017535059680537163,
+    "checkpoint_path": "outputs/checkpoints/global/lstm_multivariate_H48_pretrained.pt",
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=48, loss=peak_shape, val=balanced_dev) | RMSE=1.163644±0.010317"
+  },
+  {
+    "experiment_id": "WP03_PRETRAIN_DLINEAR_MULTIVARIATE_H48",
+    "model_name": "DLinear",
+    "station_id": "ALL_12_STATIONS",
+    "horizon": 48,
+    "seeds": [
+      42,
+      1024,
+      2026
+    ],
+    "mse_per_seed": [
+      1.110009,
+      1.111938,
+      1.113367
+    ],
+    "mae_per_seed": [
+      0.755037,
+      0.758926,
+      0.759575
+    ],
+    "mse_mean": 1.1117713333333334,
+    "mse_std": 0.0013759540528504334,
+    "mae_mean": 0.7578459999999999,
+    "mae_std": 0.002003856448617699,
+    "checkpoint_path": "outputs/checkpoints/global/dlinear_multivariate_H48_pretrained.pt",
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=48, loss=peak_shape, val=balanced_dev) | RMSE=1.054406±0.000799"
+  },
+  {
+    "experiment_id": "WP03_PRETRAIN_INFORMER_MULTIVARIATE_H48",
+    "model_name": "Informer",
+    "station_id": "ALL_12_STATIONS",
+    "horizon": 48,
+    "seeds": [
+      42,
+      1024,
+      2026
+    ],
+    "mse_per_seed": [
+      1.194861,
+      1.139402,
+      1.218592
+    ],
+    "mae_per_seed": [
+      0.767121,
+      0.742589,
+      0.778233
+    ],
+    "mse_mean": 1.184285,
+    "mse_std": 0.033182855583368094,
+    "mae_mean": 0.7626476666666667,
+    "mae_std": 0.014891422975062563,
+    "checkpoint_path": "outputs/checkpoints/global/informer_multivariate_H48_pretrained.pt",
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=48, loss=peak_shape, val=balanced_dev) | RMSE=1.088141±0.018734"
+  },
+  {
+    "experiment_id": "WP03_PRETRAIN_PATCHTST_MULTIVARIATE_H48",
+    "model_name": "PatchTST",
+    "station_id": "ALL_12_STATIONS",
+    "horizon": 48,
+    "seeds": [
+      42,
+      1024,
+      2026
+    ],
+    "mse_per_seed": [
+      1.246984,
+      1.136623,
+      1.287006
+    ],
+    "mae_per_seed": [
+      0.755492,
+      0.732956,
+      0.76717
+    ],
+    "mse_mean": 1.2235376666666669,
+    "mse_std": 0.06359276469501514,
+    "mae_mean": 0.7518726666666667,
+    "mae_std": 0.014200331670617952,
+    "checkpoint_path": "outputs/checkpoints/global/patchtst_multivariate_H48_pretrained.pt",
+    "extra_notes": "WP03 Pre-training v2 (multivariate, D=31, L=96, H=48, loss=peak_shape, val=balanced_dev) | RMSE=1.105757±0.035455"
+  }
+]

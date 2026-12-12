@@ -1,0 +1,134 @@
+[
+  {
+    "station_id": "Aotizhongxin",
+    "lat": 39.982,
+    "lon": 116.397,
+    "crs": "EPSG:4326",
+    "zone": "Trung tâm Bắc (Chaoyang)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-01-AOTIZHONGXIN",
+    "verified_date": null
+  },
+  {
+    "station_id": "Changping",
+    "lat": 40.217,
+    "lon": 116.230,
+    "crs": "EPSG:4326",
+    "zone": "Ngoại ô Tây Bắc (Changping)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-02-CHANGPING",
+    "verified_date": null
+  },
+  {
+    "station_id": "Dingling",
+    "lat": 40.292,
+    "lon": 116.220,
+    "crs": "EPSG:4326",
+    "zone": "Đồi núi Tây Bắc (Changping)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-03-DINGLING",
+    "verified_date": null
+  },
+  {
+    "station_id": "Dongsi",
+    "lat": 39.929,
+    "lon": 116.417,
+    "crs": "EPSG:4326",
+    "zone": "Trung tâm Nội đô (Dongcheng)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-04-DONGSI",
+    "verified_date": null
+  },
+  {
+    "station_id": "Guanyuan",
+    "lat": 39.929,
+    "lon": 116.339,
+    "crs": "EPSG:4326",
+    "zone": "Trung tâm Nội đô (Xicheng)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-05-GUANYUAN",
+    "verified_date": null
+  },
+  {
+    "station_id": "Gucheng",
+    "lat": 39.914,
+    "lon": 116.184,
+    "crs": "EPSG:4326",
+    "zone": "Phía Tây Nội đô (Shijingshan)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-06-GUCHENG",
+    "verified_date": null
+  },
+  {
+    "station_id": "Huairou",
+    "lat": 40.328,
+    "lon": 116.628,
+    "crs": "EPSG:4326",
+    "zone": "Ngoại ô Đông Bắc (Huairou)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-07-HUAIROU",
+    "verified_date": null
+  },
+  {
+    "station_id": "Nongzhanguan",
+    "lat": 39.937,
+    "lon": 116.461,
+    "crs": "EPSG:4326",
+    "zone": "Trung tâm Đông (Chaoyang)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-08-NONGZHANGUAN",
+    "verified_date": null
+  },
+  {
+    "station_id": "Shunyi",
+    "lat": 40.127,
+    "lon": 116.655,
+    "crs": "EPSG:4326",
+    "zone": "Ngoại ô Đông Bắc (Shunyi)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-09-SHUNYI",
+    "verified_date": null
+  },
+  {
+    "station_id": "Tiantan",
+    "lat": 39.886,
+    "lon": 116.407,
+    "crs": "EPSG:4326",
+    "zone": "Trung tâm Nam (Dongcheng)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-10-TIANTAN",
+    "verified_date": null
+  },
+  {
+    "station_id": "Wanliu",
+    "lat": 39.987,
+    "lon": 116.287,
+    "crs": "EPSG:4326",
+    "zone": "Tây Bắc Nội đô (Haidian)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-11-WANLIU",
+    "verified_date": null
+  },
+  {
+    "station_id": "Wanshouxigong",
+    "lat": 39.878,
+    "lon": 116.352,
+    "crs": "EPSG:4326",
+    "zone": "Tây Nam Nội đô (Xicheng)",
+    "verification_status": "unverified_approximate",
+    "source_name": "Zhang et al. (2017) Proc. R. Soc. A 473:20170457 Fig. 1 / BMEMC 12 Guokong Reference (Table S1 ESM not bundled in repo)",
+    "source_record_id": "PRSA-BMEMC-GUOKONG-12-WANSHOUXIGONG",
+    "verified_date": null
+  }
+]

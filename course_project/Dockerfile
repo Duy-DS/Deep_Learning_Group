@@ -1,50 +1,56 @@
-# ==============================================================================
-# Dockerfile — Dự án Dự báo PM2.5 Bắc Kinh (DL-PM25-BJ / BPM25_T0503)
-# Build: docker build -t dl-pm25-bj:latest .
-# Run:   docker run --rm -p 8501:8501 --env-file .env dl-pm25-bj:latest
-# ==============================================================================
-FROM python:3.12-slim
+# syntax=docker/dockerfile:1
 
-ARG TORCH_INDEX_URL="https://download.pytorch.org/whl/cpu"
+# ==============================================================================
+# Stage 1: Build React 19 + TypeScript + Vite SPA (web/dist)
+# ==============================================================================
+FROM node:20-alpine AS web-builder
+
+WORKDIR /build/web
+
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+RUN npm run build
+
+# ==============================================================================
+# Stage 2: Minimal Python 3.12 Runtime (ENGINE=onnx torch-free | ENGINE=pytorch)
+# ==============================================================================
+FROM python:3.12-slim AS runtime
+
+ARG ENGINE=onnx
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PYTHONPATH=/app \
-    PORT=8501 \
-    MPLBACKEND=Agg \
-    MLFLOW_DISABLE_AGENT_HINT=1 \
-    AUTO_DVC_PULL=true \
-    DVC_PULL_ALL=false
+    OBSERVATORY_ENGINE=${ENGINE} \
+    OBSERVATORY_MAX_CACHED_SESSIONS=2
 
 WORKDIR /app
 
-# Cài đặt thư viện hệ thống tối thiểu (git cho DVC/MLflow, curl cho healthcheck, libgomp1 cho PyTorch/SHAP)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    curl \
-    libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
+COPY requirements-runtime.txt ./
 
-# Cài đặt thư viện Python trước để tận dụng Docker layer cache
-COPY requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && \
-    pip install --extra-index-url "${TORCH_INDEX_URL}" -r /app/requirements.txt
+RUN if [ "${ENGINE}" = "pytorch" ]; then \
+        pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0,<3.0.0" && \
+        pip install --no-cache-dir -r requirements-runtime.txt; \
+    elif [ "${ENGINE}" = "onnx" ]; then \
+        pip install --no-cache-dir -r requirements-runtime.txt; \
+    else \
+        echo "Unsupported ENGINE=${ENGINE}. Expected 'onnx' or 'pytorch'." >&2; \
+        exit 1; \
+    fi
 
-# Sao chép mã nguồn & metadata DVC (dữ liệu nặng & secret đã bị loại bỏ bởi .dockerignore)
-COPY . /app
-
-# Đảm bảo định dạng LF & quyền thực thi cho entrypoint (tránh lỗi CRLF khi build từ Windows)
-RUN sed -i 's/\r$//' /app/scripts/docker_entrypoint.sh && \
-    chmod +x /app/scripts/docker_entrypoint.sh && \
-    useradd -m -u 1000 appuser && \
-    chown -R appuser:appuser /app
-
-USER appuser
+# Copy strict Stage-2 dependency closure (no checkpoints, no ONNX binaries, no data/)
+COPY src/ ./src/
+COPY configs/ ./configs/
+COPY training_loop.py train_baseline.py utils_metrics.py ./
+COPY docs/reports/WP04_Summary_261123_2140.md ./docs/reports/WP04_Summary_261123_2140.md
+COPY outputs/reports/ ./outputs/reports/
+COPY outputs/ablation/ ./outputs/ablation/
+COPY --from=web-builder /build/web/dist ./web/dist
 
 EXPOSE 8501
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -fsS "http://localhost:${PORT}/_stcore/health" || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/api/health', timeout=3).status == 200 else 1)"]
 
-ENTRYPOINT ["/app/scripts/docker_entrypoint.sh"]
+CMD ["uvicorn", "src.app.api:app", "--host", "0.0.0.0", "--port", "8501", "--workers", "1", "--limit-concurrency", "16", "--timeout-keep-alive", "5"]

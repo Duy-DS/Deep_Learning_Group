@@ -4,13 +4,14 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Trọng số mô hình & Artifacts nặng (Tuyệt đối không đẩy lên Git)
+# Trọng số mô hình & Artifacts nặng (Tuyệt đối không đẩy lên Git — V7 & MLOps/DVC)
 *.pth
 *.pt
 *.onnx
 *.ckpt
 *.h5
 *.pkl
+*.joblib
 *.csv
 *.parquet
 *.feather
@@ -18,12 +19,15 @@ __pycache__/
 *.zip
 checkpoints/
 weights/
+model_v3/
 backup/
 backups/
 
 # Môi trường ảo & Biến môi trường (Bảo vệ bí mật .env, .dvc/config.local; giữ .env.example)
 venv/
+.venv
 .venv/
+.venv*
 env/
 .env
 .env.*
@@ -41,8 +45,10 @@ data/preprocess/*
 !data/preprocess/.gitkeep
 data/preprocess_test/
 
-# Giữ khung thư mục đầu ra & MLflow bằng .gitkeep
-#outputs/*
+# Giữ khung thư mục đầu ra & MLflow bằng .gitkeep + chặn cache/ONNX/backup nặng
+# Ngoại lệ chính xác cho báo cáo nhẹ DVC `cache: false`, EDA & lịch sử huấn luyện (đặt sau *.csv & outputs/*/*)
+outputs/onnx/
+outputs/web_cache/
 outputs/extracted_backup_*/
 !outputs/.gitkeep
 !outputs/checkpoints/
@@ -51,14 +57,31 @@ outputs/checkpoints/*
 !outputs/logs/
 outputs/logs/*
 !outputs/logs/.gitkeep
+!outputs/logs/history_*.csv
 !outputs/ablation/
 outputs/ablation/*
 !outputs/ablation/.gitkeep
+!outputs/ablation/*.csv
+!outputs/ablation/*.json
+!outputs/ablation/*.md
 !outputs/reports/
 outputs/reports/*
 !outputs/reports/.gitkeep
+!outputs/reports/*.json
+!outputs/reports/*.csv
+!outputs/reports/*.png
+!outputs/eda/
+!outputs/eda/.gitkeep
+!outputs/eda/*.csv
+!outputs/eda/*.png
 mlruns/*
 !mlruns/.gitkeep
+
+# Frontend WP05 (Node/Vite build artifacts) & thư mục ngoài phạm vi
+web/node_modules/
+web/dist/
+web/.vite/
+BTL02/
 
 # Thư mục kiểm thử Smoke Test tạm thời (tuyệt đối không đưa lên Git)
 outputs_test/

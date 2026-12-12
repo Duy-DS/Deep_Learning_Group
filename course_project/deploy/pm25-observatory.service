@@ -1,0 +1,29 @@
+[Unit]
+Description=Beijing PM2.5 Atmospheric Observatory (ONNX Runtime)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/beijing-pm25-observatory
+Environment=OBSERVATORY_ENGINE=onnx
+Environment=OBSERVATORY_MAX_CACHED_SESSIONS=2
+Environment=OBSERVATORY_ASSETS_DIR=/opt/beijing-pm25-observatory/assets
+Environment=PYTHONUNBUFFERED=1
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=65536
+Environment=MALLOC_TRIM_THRESHOLD_=65536
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+MemoryAccounting=yes
+MemoryHigh=220M
+MemoryMax=256M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ExecStart=/opt/beijing-pm25-observatory/.venv/bin/uvicorn src.app.api:app --app-dir /opt/beijing-pm25-observatory --host 127.0.0.1 --port 8501 --workers 1 --limit-concurrency 16 --timeout-keep-alive 5
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

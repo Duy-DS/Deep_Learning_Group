@@ -1,0 +1,562 @@
+{
+  "benchmark_timestamp_utc": "2026-11-25T09:32:22Z",
+  "git_revision": "a9cf9c6c302396d57b83f6a11c8dd6c2503cd9f5",
+  "target_base_url": "https://pm25.joiboi.app",
+  "run_config": {
+    "service_name": "pm25-observatory",
+    "memory_limit_mib": 240.0,
+    "upload_target_bytes": 5040000,
+    "chunk_bytes": 65536,
+    "chunk_delay_sec": 0.045,
+    "concurrent_chunked_clients": 3,
+    "concurrent_chunked_target_bytes": 2600000,
+    "concurrent_chunked_chunk_bytes": 65536,
+    "concurrent_chunked_delay_sec": 0.025,
+    "burst_clients": 6,
+    "expected_servable_models": 68
+  },
+  "direct_health_verified": true,
+  "direct_forecast_latency_ms": 1222.1,
+  "memory_limit_mib": 240.0,
+  "process_peak_rss_mib": 239.07,
+  "cgroup_memory_peak_mib": 220.25,
+  "cgroup_swap_peak_mib": 0.0,
+  "nginx_rss_baseline_mib": 26.93,
+  "nginx_rss_peak_mib": 27.18,
+  "nginx_rss_final_mib": 27.18,
+  "nginx_max_worker_rss_mib": 9.18,
+  "nginx_worker_rss_peaks_mib": {
+    "90819": 9.11,
+    "90820": 9.18
+  },
+  "host_min_mem_available_mib": 429.0,
+  "host_swap_baseline_mib": 148.0,
+  "host_max_swap_used_mib": 152.0,
+  "overall_p95_latency_ms": 4289.89,
+  "concurrent_chunked_status_counts": {
+    "http_200": 3,
+    "http_429_app_compute_gate": 0
+  },
+  "burst_status_counts": {
+    "http_200": 5,
+    "http_429_app_compute_gate": 1,
+    "http_502_503": 0
+  },
+  "memory_checks_passed": true,
+  "memory_notes": [],
+  "telemetry_checks_passed": true,
+  "telemetry_notes": [],
+  "phases": [
+    {
+      "phase_name": "phase_1_cold_start_and_reads",
+      "passed": true,
+      "summary": "HTTP 200 toàn bộ endpoint đọc + static SPA; health=68 ONNX; cold_infer=415.98ms, warm_infer=311.27ms",
+      "latencies_ms": [
+        257.47,
+        243.64,
+        418.2,
+        263.71,
+        401.05,
+        392.23,
+        415.98,
+        311.27
+      ],
+      "details": {
+        "servable_models_count": 68,
+        "selected_informer_adapter": "FixedIndexProbSparse",
+        "cold_forecast_ms": 415.98,
+        "warm_forecast_ms": 311.27,
+        "health_ms": 243.64
+      }
+    },
+    {
+      "phase_name": "phase_2_four_model_h192",
+      "passed": true,
+      "summary": "4 mô hình H=192 thành công trong 794.57ms (kích hoạt LRU eviction)",
+      "latencies_ms": [
+        794.57
+      ],
+      "details": {
+        "model_keys": [
+          "patchtst_multivariate_H192_pretrained",
+          "informer_multivariate_H192_pretrained",
+          "dlinear_multivariate_H192_pretrained",
+          "lstm_multivariate_H192_pretrained"
+        ],
+        "model_latencies_ms": {
+          "patchtst": 26.814,
+          "informer": 111.873,
+          "dlinear": 44.523,
+          "lstm": 52.611
+        }
+      }
+    },
+    {
+      "phase_name": "phase_3_six_station_cache_churn",
+      "passed": true,
+      "summary": "6 trạm x 2 mô hình finetuned = 12 lượt tải ONNX tuần tự đạt 100% HTTP 200; mean=528.96ms",
+      "latencies_ms": [
+        522.27,
+        525.84,
+        528.59,
+        527.4,
+        534.0,
+        535.64
+      ],
+      "details": {
+        "per_station_ms": {
+          "Aotizhongxin": 522.27,
+          "Changping": 525.84,
+          "Dingling": 528.59,
+          "Dongsi": 527.4,
+          "Guanyuan": 534.0,
+          "Tiantan": 535.64
+        }
+      }
+    },
+    {
+      "phase_name": "phase_4_slow_chunked_csv_upload",
+      "passed": true,
+      "summary": "Upload chunked 4.81 MiB CSV (5040837 B multipart, 26890 dòng) -> HTTP 200 trong 4931.18ms; Nginx RSS before=26.98 MiB, peak=26.99 MiB, after=26.99 MiB",
+      "latencies_ms": [
+        4931.18
+      ],
+      "details": {
+        "csv_bytes": 5040062,
+        "multipart_bytes": 5040837,
+        "row_count": 26890,
+        "nginx_total_rss_before_mib": 26.98,
+        "nginx_total_rss_peak_mib": 26.99,
+        "nginx_total_rss_after_mib": 26.99
+      }
+    },
+    {
+      "phase_name": "phase_4b_concurrent_slow_chunked_uploads",
+      "passed": true,
+      "summary": "3 luồng chunked chậm chồng lấn (~2.48 MiB/luồng, 13907 dòng): 200=3, 429(app-compute-gate)=0; Nginx worker peak=9.11 MiB, host swap peak=152.0 MiB",
+      "latencies_ms": [
+        2116.84,
+        2704.18,
+        3297.3
+      ],
+      "details": {
+        "concurrent_clients": 3,
+        "csv_bytes_per_client": 2600094,
+        "multipart_bytes_per_client": 2600877,
+        "http_200_count": 3,
+        "http_429_count": 0,
+        "nginx_worker_rss_peak_mib": 9.11,
+        "host_swap_peak_mib": 152.0,
+        "clients": [
+          {
+            "client_idx": 0,
+            "status": 200,
+            "latency_ms": 2116.84,
+            "overload_source": null
+          },
+          {
+            "client_idx": 1,
+            "status": 200,
+            "latency_ms": 3297.3,
+            "overload_source": null
+          },
+          {
+            "client_idx": 2,
+            "status": 200,
+            "latency_ms": 2704.18,
+            "overload_source": null
+          }
+        ]
+      }
+    },
+    {
+      "phase_name": "phase_5_six_client_mixed_burst",
+      "passed": true,
+      "summary": "6 client đồng thời: 200=5, 429(app-compute-gate)=1, 502/503=0; p95=4289.89ms",
+      "latencies_ms": [
+        254.41,
+        1790.91,
+        2541.71,
+        3018.72,
+        3728.43,
+        4289.89
+      ],
+      "details": {
+        "http_200_count": 5,
+        "http_429_count": 1,
+        "http_502_503_count": 0,
+        "clients": [
+          {
+            "client_idx": 0,
+            "kind": "station_4model_h192",
+            "status": 429,
+            "latency_ms": 254.41,
+            "overload_source": "app-compute-gate"
+          },
+          {
+            "client_idx": 1,
+            "kind": "csv_25mib_4model_h192",
+            "status": 200,
+            "latency_ms": 3728.43,
+            "overload_source": null
+          },
+          {
+            "client_idx": 2,
+            "kind": "station_4model_h192",
+            "status": 200,
+            "latency_ms": 3018.72,
+            "overload_source": null
+          },
+          {
+            "client_idx": 3,
+            "kind": "csv_25mib_4model_h192",
+            "status": 200,
+            "latency_ms": 2541.71,
+            "overload_source": null
+          },
+          {
+            "client_idx": 4,
+            "kind": "station_4model_h192",
+            "status": 200,
+            "latency_ms": 4289.89,
+            "overload_source": null
+          },
+          {
+            "client_idx": 5,
+            "kind": "csv_25mib_4model_h192",
+            "status": 200,
+            "latency_ms": 1790.91,
+            "overload_source": null
+          }
+        ]
+      }
+    }
+  ],
+  "linux_samples": [
+    {
+      "label": "baseline_before_benchmark",
+      "timestamp_utc": "2026-11-25T09:31:53Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 155.86,
+      "process_vm_rss_mib": 155.73,
+      "cgroup_memory_peak_mib": 165.95,
+      "cgroup_memory_current_mib": 165.2,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.93,
+      "nginx_workers_rss_mib": [
+        9.06,
+        8.98
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.06,
+        "90820": 8.98
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 360.0,
+      "host_mem_available_mib": 476.0,
+      "host_swap_used_mib": 148.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4_before_upload",
+      "timestamp_utc": "2026-11-25T09:32:02Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 210.9,
+      "process_vm_rss_mib": 208.64,
+      "cgroup_memory_peak_mib": 209.5,
+      "cgroup_memory_current_mib": 206.77,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.98,
+      "nginx_workers_rss_mib": [
+        9.11,
+        8.98
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 8.98
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 387.0,
+      "host_mem_available_mib": 449.0,
+      "host_swap_used_mib": 150.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4_after_upload",
+      "timestamp_utc": "2026-11-25T09:32:08Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 204.03,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 183.83,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.99,
+      "nginx_workers_rss_mib": [
+        9.11,
+        8.99
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 8.99
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 380.0,
+      "host_mem_available_mib": 456.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4_during_upload",
+      "timestamp_utc": "2026-11-25T09:32:03Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 210.9,
+      "process_vm_rss_mib": 209.58,
+      "cgroup_memory_peak_mib": 209.5,
+      "cgroup_memory_current_mib": 208.03,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.99,
+      "nginx_workers_rss_mib": [
+        9.11,
+        8.99
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 8.99
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 388.0,
+      "host_mem_available_mib": 448.0,
+      "host_swap_used_mib": 150.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4_during_upload",
+      "timestamp_utc": "2026-11-25T09:32:07Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 204.03,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 184.03,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.99,
+      "nginx_workers_rss_mib": [
+        9.11,
+        8.99
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 8.99
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 381.0,
+      "host_mem_available_mib": 455.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4b_before_concurrent_chunked",
+      "timestamp_utc": "2026-11-25T09:32:09Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 204.03,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 183.83,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 26.99,
+      "nginx_workers_rss_mib": [
+        9.11,
+        8.99
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 8.99
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 381.0,
+      "host_mem_available_mib": 455.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4b_during_concurrent_chunked",
+      "timestamp_utc": "2026-11-25T09:32:10Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 205.66,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 185.99,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.11,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.11
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.11
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 386.0,
+      "host_mem_available_mib": 451.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4b_during_concurrent_chunked",
+      "timestamp_utc": "2026-11-25T09:32:13Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 204.11,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 183.91,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.11,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.11
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.11
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 402.0,
+      "host_mem_available_mib": 434.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase4b_after_concurrent_chunked",
+      "timestamp_utc": "2026-11-25T09:32:14Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 204.11,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 183.91,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.11,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.11
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.11
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 399.0,
+      "host_mem_available_mib": 437.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase5_during_burst",
+      "timestamp_utc": "2026-11-25T09:32:15Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 209.93,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 190.17,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.18,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.18
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.18
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 407.0,
+      "host_mem_available_mib": 429.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase5_during_burst",
+      "timestamp_utc": "2026-11-25T09:32:19Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 213.96,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 195.66,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.18,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.18
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.18
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 398.0,
+      "host_mem_available_mib": 438.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "phase5_after_burst",
+      "timestamp_utc": "2026-11-25T09:32:20Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 213.96,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 195.66,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.18,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.18
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.18
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 397.0,
+      "host_mem_available_mib": 439.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    },
+    {
+      "label": "final_after_benchmark",
+      "timestamp_utc": "2026-11-25T09:32:21Z",
+      "main_pid": 90800,
+      "process_vm_hwm_mib": 239.07,
+      "process_vm_rss_mib": 213.96,
+      "cgroup_memory_peak_mib": 220.25,
+      "cgroup_memory_current_mib": 195.66,
+      "cgroup_swap_peak_mib": 0.0,
+      "cgroup_swap_current_mib": 0.0,
+      "nginx_total_rss_mib": 27.18,
+      "nginx_workers_rss_mib": [
+        9.11,
+        9.18
+      ],
+      "nginx_worker_pid_rss_mib": {
+        "90819": 9.11,
+        "90820": 9.18
+      },
+      "host_mem_total_mib": 837.0,
+      "host_mem_used_mib": 399.0,
+      "host_mem_available_mib": 437.0,
+      "host_swap_used_mib": 152.0,
+      "raw_error": null
+    }
+  ]
+}

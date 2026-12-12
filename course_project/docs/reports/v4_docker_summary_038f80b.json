@@ -1,0 +1,49 @@
+{
+  "git_sha": "038f80b480f18d037c06d35ee8d04313c68978eb",
+  "docker_server": "29.4.2",
+  "onnx_image_size_bytes": 235651304,
+  "pytorch_image_size_bytes": 495004646,
+  "onnx_torch_free_verified": true,
+  "checks": {
+    "v4a_tier0_zero_mount": {
+      "passed": true,
+      "tier": "tier_0_zero_mount",
+      "engine": "onnx",
+      "rss_mib": 150.605,
+      "forecast_status": 503,
+      "arena_status": 200,
+      "xai_status": 200
+    },
+    "v4b_tier1_onnx_mount": {
+      "passed": true,
+      "tier": "tier_1_onnx_runtime",
+      "rss_mib": 152.184,
+      "servable_models_count": 68,
+      "station_forecast_status": 200,
+      "station_forecast_mae": 42.2526,
+      "csv_forecast_status": 200
+    },
+    "v4b_negative_tampered_hash": {
+      "passed": true,
+      "manifest_verified": false,
+      "live_inference": false,
+      "forecast_status": 503
+    },
+    "v4b_negative_incomplete_mount": {
+      "passed": true,
+      "tier": "tier_0_zero_mount",
+      "forecast_status": 503
+    },
+    "v4cd_tier2_pytorch_missing_mask": {
+      "passed": true,
+      "engine": "pytorch",
+      "tier": "tier_2_pytorch_fallback",
+      "rss_mib": 342.355,
+      "observed_gt_kpi": false,
+      "map_replay": false,
+      "forecast_status": 200,
+      "kpi_unavailable_reason": "observed_mask_source_unavailable",
+      "ground_truth_points": 24
+    }
+  }
+}

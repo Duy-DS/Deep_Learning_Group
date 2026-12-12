@@ -1,0 +1,3 @@
+﻿horizon,probsparse_mse,full_attn_mse,probsparse_rmse,full_attn_rmse,rmse_reduction_pct,probsparse_mae,full_attn_mae,probsparse_time_sec,full_attn_time_sec,speedup_ratio,probsparse_vram_mb,full_attn_vram_mb,vram_saved_pct
+96,1.456366 ± 0.172276,1.521078 ± 0.184284,1.205434 ± 0.070291,1.231851 ± 0.073711,2.14,0.877977 ± 0.014036,0.894200 ± 0.039451,190.58,188.8,0.99x,1258.87,1435.9,12.33
+192,1.597042 ± 0.160524,1.621030 ± 0.078806,1.262702 ± 0.062756,1.272943 ± 0.031159,0.8,0.962651 ± 0.013180,0.945460 ± 0.028305,220.49,242.66,1.10x,1692.75,1870.81,9.52

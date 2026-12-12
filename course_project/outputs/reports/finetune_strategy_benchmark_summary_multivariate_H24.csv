@@ -1,0 +1,17 @@
+﻿model,strategy,mode,horizon,num_stations,wins_by_val_score,mean_best_val_score,mean_before_mse,mean_after_mse,avg_mse_gain_pct,mean_after_mae,stations_improved,mean_time_sec
+lstm,head_only,multivariate,24,12,3/12,0.874553,1.078635,1.092324,-1.51,0.710535,1/12,6.892
+lstm,discriminative_lr,multivariate,24,12,1/12,0.875598,1.078635,1.086176,-0.412,0.709298,1/12,7.361
+lstm,gradual_unfreeze,multivariate,24,12,1/12,0.873395,1.078635,1.078281,0.105,0.707621,2/12,11.113
+lstm,lora_l2sp,multivariate,24,12,7/12,0.877041,1.078635,1.078635,0.0,0.711257,0/12,7.249
+dlinear,head_only,multivariate,24,12,5/12,0.72027,0.810282,0.809721,0.166,0.599454,6/12,13.193
+dlinear,discriminative_lr,multivariate,24,12,5/12,0.720638,0.810282,0.809066,0.207,0.599768,6/12,10.914
+dlinear,gradual_unfreeze,multivariate,24,12,1/12,0.723089,0.810282,0.809678,0.177,0.599367,7/12,12.619
+dlinear,lora_l2sp,multivariate,24,12,1/12,0.73514,0.810282,0.809392,0.148,0.602623,4/12,10.046
+informer,head_only,multivariate,24,12,7/12,0.709149,0.838473,0.840235,-0.088,0.591727,6/12,20.383
+informer,discriminative_lr,multivariate,24,12,3/12,0.718095,0.838473,0.868178,-3.411,0.598403,2/12,29.401
+informer,gradual_unfreeze,multivariate,24,12,1/12,0.721623,0.838473,0.852919,-1.621,0.599528,1/12,28.694
+informer,lora_l2sp,multivariate,24,12,1/12,0.724448,0.838473,0.860482,-2.363,0.601216,3/12,36.063
+patchtst,head_only,multivariate,24,12,8/12,0.667048,0.88608,0.888887,-0.531,0.592736,2/12,11.208
+patchtst,discriminative_lr,multivariate,24,12,1/12,0.669788,0.88608,0.89035,-0.774,0.595437,1/12,20.886
+patchtst,gradual_unfreeze,multivariate,24,12,3/12,0.665464,0.88608,0.889265,-0.577,0.593226,2/12,20.791
+patchtst,lora_l2sp,multivariate,24,12,0/12,0.668202,0.88608,0.889696,-0.498,0.593376,1/12,25.004

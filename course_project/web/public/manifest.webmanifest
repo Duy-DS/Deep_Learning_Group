@@ -1,0 +1,23 @@
+{
+  "name": "Beijing PM2.5 Atmospheric Observatory",
+  "short_name": "PM2.5 Bắc Kinh",
+  "description": "Đài quan trắc và dự báo bụi mịn PM2.5 đa mô hình Deep Learning (PatchTST, Informer, DLinear, LSTM), giải thích XAI Glass-Box và kiểm toán nhân quả 12 trạm PRSA Bắc Kinh.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070B14",
+  "theme_color": "#070B14",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

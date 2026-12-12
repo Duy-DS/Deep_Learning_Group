@@ -1,0 +1,14 @@
+{
+  "tracking_uri": "https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning.mlflow",
+  "is_remote": true,
+  "run_owner": "vy",
+  "experiment_scope": "official",
+  "git_commit": "4f00b263",
+  "synced_at_utc": "2026-12-02T10:39:00.620219+00:00",
+  "stages": {
+    "ablation_xai": {
+      "synced": 1,
+      "skipped": 0
+    }
+  }
+}
