@@ -13,9 +13,13 @@
 >
 > **Phạm vi thực nghiệm chuẩn hóa:** **12 trạm quan trắc chất lượng không khí Bắc Kinh** (UCI PRSA `2013–2017`) • **$D=31$ đặc trưng đa biến** ($11$ biến khí thải/khí tượng + $4$ cyclic $\sin/\cos$ + $16$ one-hot `wd_*`) & **$D=1$ đơn biến** (`pm2.5`) • Chuỗi thời gian dài ($L=96 \rightarrow H \in \{24, 48, 96, 192\}$) • **3 Random Seeds** `[42, 1024, 2026]` • **Fine-tuning 4 chiến lược Cách B (`T0304`)** • **280 checkpoint v3 quản trị qua DagsHub DVC S3** • **68 mô hình ONNX `opset=17`** (`torch-free` runtime) • **XAI Glass-Box** (`SHAP` & `Integrated Gradients`) • Quản trị dự án *Evidence-First*.
 
+> [!TIP]
+> **🧠 Bắt đầu nhanh với Bản đồ Tri thức & Kiến trúc Sống động (`Living Knowledge Map`):** Mở ngay [**`docs/KNOWLEDGE_MAP.md`**](./docs/KNOWLEDGE_MAP.md) để khám phá **Sơ đồ Mạng Nơ-ron Kiến trúc có nút bấm điều hướng trực tiếp tới từng file code**, **Lộ trình đọc hiểu hệ thống trong 15 phút**, **Cây giải phẫu mã nguồn 3 cấp đóng/mở (`<details>`)** và **Ma trận 125 kiểm thử tự động**.
+
 ---
 
 ## 📖 MỤC LỤC
+- 🧠 [**Bản đồ Tri thức & Kiến trúc Sống động (`docs/KNOWLEDGE_MAP.md`)**](./docs/KNOWLEDGE_MAP.md) *(Lộ trình 15 phút & Cây giải phẫu toàn bộ mã nguồn)*
 1. [Bối cảnh Khoa học & Câu hỏi Nghiên cứu (RQs)](#-1-bối-cảnh-khoa-học--câu-hỏi-nghiên-cứu-rqs)
 2. [Kiến trúc Hệ thống Đa tầng (Top-Down Visual Hierarchy)](#-2-kiến-trúc-hệ-thống-đa-tầng-top-down-visual-hierarchy)
    - [Tầng 1 — Tổng quát (Level 1: System Context)](#21-tầng-1--góc-nhìn-tổng-quát-level-1-system-context--end-to-end-overview)
