@@ -1,0 +1,73 @@
+% ==============================================================================
+% chapters/ch5_discussion.tex — CHƯƠNG 5: THẢO LUẬN, HẠN CHẾ VÀ HƯỚNG PHÁT TRIỂN
+% ==============================================================================
+\chapter{THẢO LUẬN, HẠN CHẾ VÀ HƯỚNG PHÁT TRIỂN}
+\label{ch:discussion}
+
+\section{Thảo luận chuyên sâu về mối liên hệ giữa kết quả định lượng và vật lý khí tượng}
+\label{sec:ch5-physics}
+
+\paragraph{Cơ chế khí tượng giải thích sự phân hóa giữa đa biến ($D=31$) và đơn biến ($D=1$).}
+Kết quả Ablation 1 (\cref{tab:ch4-ablation1}) gắn kết trực tiếp với bản chất vật lý khí quyển Bắc Kinh do Zhang và cộng sự \cite{zhang2017beijing} công bố: các biến \code{dewp}, \code{pres}, \code{wspm} và 16 phương vị hướng gió cung cấp tín hiệu ngoại sinh về lớp nghịch nhiệt áp cao và sự ngưng tụ sol khí thứ cấp mà chuỗi đơn biến thiếu hụt. Tuy nhiên, năng lực khai thác thông tin ngoại sinh phụ thuộc quyết định vào cơ chế xử lý kênh: tính độc lập kênh (\textit{Channel-Independence}) của PatchTST ($-4{,}23\%$ MAE, $-0{,}44\%$ MSE) và phép chiếu tuyến tính tách kênh của DLinear ($-3{,}98\%$ MSE) cô lập tốt 16 cột hướng gió One-Hot thưa; trái lại, phép trộn embedding chung ngay từ lớp đầu tiên ở LSTM ($+30{,}40\%$ MSE) và Informer ($+6{,}01\%$ MSE) dễ khuếch đại nhiễu chéo kênh.
+
+\paragraph{Sự đánh đổi giữa sai số toàn cục (MSE) và độ nhạy bắt đỉnh vật lý (MAE/PeakCap/AQI).}
+Sự phân ngôi tại \cref{ch:experiments} — DLinear giữ Test MSE thấp nhất cả 4 mốc ($0{,}8127 \to 1{,}4767$) trong khi PatchTST dẫn đầu MAE mọi chân trời, PeakCap $72{,}76\%$ ($H=24$) và AQI-4 Accuracy $71{,}02\%$ ($6\text{h}$) / $53{,}64\%$ ($24\text{h}$) — phản ánh sâu sắc bất đối xứng mùa vụ của Bắc Kinh. Tập Dev mùa Hè có nền bụi ổn định (phương sai $0{,}2619$), còn tập Test mùa Đông sưởi ấm bùng phát phi tuyến gấp $\sim 3{,}3\text{--}4$ lần (tương đồng \code{train\_dev} $0{,}8735$). Trước biến động đuôi dày này, phép phân rã Trend--Seasonal của DLinear tạo quỹ đạo mượt hạn chế sai số bình phương lớn (tối ưu MSE), trong khi cơ chế phân mảnh (\textit{Patching}) bảo toàn hình thái độ dốc cục bộ giúp PatchTST nhận diện sớm xung lực tích tụ khí tượng trước khi khói mù bùng nổ.
+
+\paragraph{Bất đối xứng không gian Bắc -- Nam và hiệu quả của tinh chỉnh cục bộ theo trạm.}
+Địa hình lòng chảo Bắc Kinh — bị dãy núi Yên Sơn và Thái Hàng chắn phía Bắc và Tây nhưng mở thông xuống hành lang công nghiệp tỉnh Hà Bắc ở phía Nam \cite{zhang2017beijing} — tạo ra sự phân hóa vi khí hậu sâu sắc giữa nhóm trạm nền/ngoại ô phía Bắc (\textit{Dingling, Changping, Huairou}, đón gió sạch Tây Bắc \code{wd\_NW}) và nhóm nội đô/cửa ngõ phía Nam (\textit{Dongsi, Wanshouxigong, Tiantan, Nongzhanguan}, hứng chịu khối khí ẩm mang bụi từ phía Nam). Vì vậy, một mô hình toàn cục khó tối ưu đồng đều cho mọi trạm ở chân trời dài; thực nghiệm tinh chỉnh bằng \code{gradual\_unfreeze} đã xác nhận điều này khi cải thiện đồng loạt 12/12 trạm với Informer ở $H=48$ ($+5{,}14\%$ MSE), 11/12 trạm ở $H=192$ ($+3{,}46\%$ MSE) và 12/12 trạm với DLinear ở $H=192$ ($+2{,}54\%$ MSE).
+
+% ==============================================================================
+\section{Phân tích sai số mô hình tại các giai đoạn chuyển pha và đỉnh cực đoan}
+\label{sec:ch5-error-analysis}
+
+\paragraph{Hiện tượng làm mượt đỉnh (Peak Smoothing).}
+Dù đã tích hợp \code{PeakShapeLoss} ($\tau_z=0{,}84, \alpha=0{,}15, \lambda_{\text{slope}}=0{,}05$) ở pha lan truyền ngược, nền tảng sai số bình phương kết hợp dừng sớm theo MSE không trọng số vẫn kéo dự báo về kỳ vọng có điều kiện $\E[\Ytrue \mid \Xmat]$. Đối chiếu trực tiếp từ \cref{tab:ch4-main-benchmark} và \cref{tab:ch4-trajectory-aqi}, sai số vùng đỉnh vật lý SpikeMAE ($\PM \ge \ug{150}$) luôn cao gấp $1{,}7\text{--}1{,}9$ lần MAE toàn cục và tăng nhanh theo chân trời $H$: trên PatchTST tăng từ $82{,}99$ lên $132{,}62\,\ugm$, trên DLinear tăng từ $82{,}99$ lên $133{,}39\,\ugm$ (\cref{fig:ch5-failure-modes}). Ngay cả mô hình bắt đỉnh tốt nhất (PatchTST, $\text{PeakCap} = 72{,}76\%$ ở $H=24$) vẫn bỏ sót khoảng $27\%$ biên độ đỉnh cực đoan trên ngưỡng $\ug{300}$.
+
+\paragraph{Hiện tượng trễ pha (Phase Lag) tại hai trạng thái chuyển pha khí quyển.}
+Phân tích phân chế độ lỗi và suy giảm theo tầm nhìn (\cref{fig:ch5-failure-modes}) cho thấy sai số còn bắt nguồn từ độ trễ pha ở hai pha chuyển đột ngột: (i) trong \textit{pha tích tụ nhanh (build-up)} khi nghịch nhiệt kết hợp gió Nam ẩm đẩy $\PM$ tăng vọt, sự phụ thuộc mạnh vào quán tính tự hồi quy \code{pm2.5} (SHAP $0{,}01265$; IG $0{,}03614$) khiến đường dự báo bám trễ sau độ dốc thực; và (ii) trong \textit{pha giải tỏa đột ngột (scavenging / frontal passage)} khi front lạnh kèm gió mùa Tây Bắc mạnh thổi sạch bụi chỉ trong vài giờ, quán tính lịch sử giữ dự báo ở mức cao giả tạo (đánh giá quá mức) vì mô hình không quan sát được dự báo thời tiết tương lai.
+
+\paragraph{Tác động tới cảnh báo AQI và hướng khắc phục.}
+Hệ quả trực tiếp của sai số biên độ và sai số pha thể hiện rõ trên \cref{tab:ch4-trajectory-aqi}: trên PatchTST, độ chính xác AQI-4 giảm từ $71{,}02\%$ (6h) xuống $53{,}64\%$ (24h), còn độ nhạy cảnh báo Heavy Smog (Recall) giảm từ $73{,}22\%$ xuống $55{,}33\%$ dù Precision vẫn đạt $72{,}91\%$. Các mẫu cận ngưỡng $75$ và $\ug{150}$ thường bị kéo xuống hạng thấp hơn, phát sinh âm tính giả (False Negative) rủi ro cho y tế cộng đồng. Giải pháp tận gốc cần nâng cấp sang hàm mất mát bất đối xứng hoặc dự báo phân vị (Huber \cite{huber1964robust}, Quantile Loss \cite{koenker1978quantile}) kết hợp đặc trưng dự báo thời tiết số trị tương lai (NWP).
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.95\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{05_regimes_and_failure_modes.png}
+  \caption{Phân tích sai số theo các chế độ ô nhiễm và cơ cấu 4 dạng lỗi tại Smog Spikes.}
+\end{subfigure}
+
+\vspace{6pt}
+\begin{subfigure}[t]{0.95\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{08_horizon_degradation_lt24_vs_24.png}
+  \caption{Đường cong suy giảm MAE từng giờ và đối sánh phân đoạn $<24$h với mốc $24$h.}
+\end{subfigure}
+\caption{Chẩn đoán các chế độ sai số cực đoan và suy giảm theo tầm dự báo (\code{model\_v3/outputs/reports/xai\_analysis/}).}
+\label{fig:ch5-failure-modes}
+\end{figure}
+
+% ==============================================================================
+\section{Những hạn chế của đề tài}
+\label{sec:ch5-limitations}
+
+Nhằm bảo đảm tính trung thực khoa học, đề tài ghi nhận thẳng thắn năm nhóm hạn chế hiện tại:
+\begin{enumerate}
+  \item \textbf{Giới hạn địa lý đơn khu vực và giai đoạn dữ liệu:} Mô hình mới huấn luyện và kiểm định trên 12 trạm Bắc Kinh giai đoạn 2013--2017 (khí hậu lục địa khô lạnh mùa đông, sưởi ấm bằng than, địa hình lòng chảo), chưa thể chuyển giao trực tiếp không hiệu chuẩn sang các đô thị nhiệt đới gió mùa như Hà Nội hay TP. Hồ Chí Minh.
+  \item \textbf{Giả định ngoại sinh thuần quá khứ (thiếu Future Known Covariates):} Đầu vào $\Xmat \in \R^{B\times 96\times 31}$ chỉ chứa khí tượng quá khứ nên không thể dự đoán chính xác các đợt front lạnh hay gió mùa Tây Bắc ập đến bất ngờ ở giờ $t+36$ nếu không có đầu ra dự báo thời tiết số trị NWP.
+  \item \textbf{Xử lý độc lập từng trạm (Spatial Independence):} Cửa sổ trượt tách riêng từng trạm để chống rò rỉ biên không gian, nên chưa mô hình hóa tường minh đồ thị lan truyền sóng ô nhiễm từ các trạm thượng nguồn sang hạ nguồn theo hướng gió.
+  \item \textbf{Chi phí tính toán và phương sai đa seed của họ Transformer:} PatchTST ($1.350\text{--}1.361\,\text{MB}$ VRAM) và Informer ($935\text{--}1.693\,\text{MB}$) tiêu tốn bộ nhớ GPU gấp $20\text{--}29\times$ DLinear ($46\text{--}66\,\text{MB}$), đồng thời độ lệch chuẩn 3 seeds của Informer tại $H=96, 192$ còn khá cao ($\text{std}=0{,}16\text{--}0{,}17$).
+  \item \textbf{Dự báo điểm và thiếu khoảng tin cậy bất định:} Hệ thống mới xuất dự báo điểm (\textit{point forecast}) thay vì khoảng tin cậy xác suất (\textit{prediction intervals}) cho các tình huống cực đoan trên $\ug{300}$.
+\end{enumerate}
+
+% ==============================================================================
+\section{Hướng nghiên cứu và phát triển tiếp theo}
+\label{sec:ch5-future}
+
+\begin{enumerate}
+  \item \textbf{Mạng nơ-ron Đồ thị Không--Thời gian (Spatio-Temporal GNN):} Xây dựng đồ thị có hướng động $\mathcal{G}_t = (\mathcal{V}, \mathcal{E}_t)$ trên 12 trạm với ma trận kề kết hợp khoảng cách địa lý và vector gió theo giờ, tích hợp Graph WaveNet \cite{wu2019graphwavenet}, STGCN \cite{yu2018stgcn} hoặc DCRNN \cite{li2018dcrnn} để nắm bắt lan truyền ô nhiễm liên trạm.
+  \item \textbf{Hợp nhất dự báo thời tiết tương lai (NWP) và viễn thám:} Bổ sung nhánh mã hóa đặc trưng tương lai đã biết (ECMWF, GFS) cùng độ dày quang học sol khí vệ tinh (AOD) theo kiến trúc Temporal Fusion Transformer \cite{lim2021tft} hoặc TimeXer \cite{wang2024timexer} để triệt tiêu độ trễ pha ở $H=96\text{--}192$.
+  \item \textbf{Dự báo xác suất và Học kết hợp thích nghi (Hybrid Ensemble):} Mở rộng sang hồi quy phân vị (Quantile Loss \cite{koenker1978quantile} cho P10/P50/P90) và Conformal Prediction cho chuỗi thời gian \cite{stankeviciute2021conformal,xu2021conformal}, song song kết hợp động DLinear (ổn định MSE dài hạn) với PatchTST (nhạy MAE và bắt đỉnh).
+  \item \textbf{Triển khai tính toán biên (Edge AI) qua ONNX INT8 và Chưng cất tri thức:} Kế thừa nền tảng 68 mô hình ONNX \code{opset=17} \cite{onnxruntime2021}, áp dụng lượng tử hóa INT8 và chưng cất tri thức (\textit{Knowledge Distillation} \cite{hinton2015distilling} từ PatchTST sang mô hình gọn nhẹ) để suy luận thời gian thực ngay trên thiết bị biên IoT tại trạm quan trắc.
+  \item \textbf{Chuyển giao liên vùng sang mạng lưới quan trắc Việt Nam:} Ứng dụng bộ 4 chiến lược tinh chỉnh cục bộ (\code{gradual\_unfreeze}, \code{lora\_l2sp}) để thích nghi miền sang dữ liệu $\PM$ tại Hà Nội và TP. Hồ Chí Minh.
+\end{enumerate}

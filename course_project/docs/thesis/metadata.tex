@@ -1,0 +1,70 @@
+% ==============================================================================
+% metadata.tex — THÔNG TIN ĐỊNH DANH BÁO CÁO & BẢNG PHÂN CÔNG (CHỈ CẦN SỬA TẠI ĐÂY)
+% ==============================================================================
+% Hướng dẫn: Điền thông tin thực tế thay cho các chuỗi [ĐIỀN ...] rồi biên dịch
+% lại bằng lệnh `latexmk` trong thư mục `course_project/docs/thesis/`.
+
+% --- Thông tin cơ sở đào tạo & học phần ---
+\newcommand{\ReportMinistry}{UỶ BAN NHÂN DÂN THÀNH PHỐ HỒ CHÍ MINH}
+\newcommand{\ReportUniversity}{TRƯỜNG ĐẠI HỌC SÀI GÒN}
+\newcommand{\ReportFaculty}{KHOA TOÁN -- ỨNG DỤNG}
+\newcommand{\ReportReportType}{BÁO CÁO TỔNG KẾT ĐỀ TÀI CUỐI KỲ}
+\newcommand{\ReportCourse}{Học phần: Học sâu (858048)}
+\newcommand{\ReportCourseCode}{\textit{(Deep Learning)}}
+\newcommand{\ReportSemester}{Học kỳ 1, Năm học 2026--2027}
+\newcommand{\ReportCity}{TP. Hồ Chí Minh}
+\newcommand{\ReportDate}{Tháng 12 năm 2026}
+
+% --- Thông tin đề tài ---
+\newcommand{\ReportTitleVI}{%
+  Dự báo nồng độ bụi mịn $\text{PM}_{2.5}$ tại Bắc Kinh bằng các mô hình học sâu chuỗi thời gian và tối ưu hóa mô hình sử dụng Informer và PatchTST%
+}
+\newcommand{\ReportTitleEN}{%
+  Multi-Site Beijing $\text{PM}_{2.5}$ Forecasting with Long-Sequence Deep Learning Models: Architecture Optimization, Station Fine-Tuning, and Explainable AI%
+}
+\newcommand{\ReportProjectCode}{DL-PM25-BJ}
+
+% --- Giảng viên hướng dẫn & Nhóm thực hiện ---
+\newcommand{\ReportAdvisor}{TS. Đỗ Như Tài}
+\newcommand{\ReportGroupName}{Nhóm 07}
+
+% --- Danh sách thành viên & tỷ lệ đóng góp ---
+% Lưu ý: Cập nhật tỷ lệ % đóng góp chính thức (tổng = 100%) trước khi nộp.
+\newcommand{\MemberOneName}{Nguyễn Tấn Duy}
+\newcommand{\MemberOneID}{3123580008}
+\newcommand{\MemberOneRole}{WP04: Tích hợp XAI (SHAP, Integrated Gradients) \& Error Analysis}
+\newcommand{\MemberOnePct}{20\%}
+
+\newcommand{\MemberTwoName}{Nguyễn Thành Đạt}
+\newcommand{\MemberTwoID}{3123580009}
+\newcommand{\MemberTwoRole}{WP01: EDA, tiền xử lý nhân quả \& Sliding Window}
+\newcommand{\MemberTwoPct}{20\%}
+
+\newcommand{\MemberThreeName}{Nguyễn Công Trí}
+\newcommand{\MemberThreeID}{3123580056}
+\newcommand{\MemberThreeRole}{WP05 \& WP06: Observatory (FastAPI/React/ONNX), Docker \& MLOps}
+\newcommand{\MemberThreePct}{20\%}
+
+\newcommand{\MemberFourName}{Đinh Thái Toàn}
+\newcommand{\MemberFourID}{3123580054}
+\newcommand{\MemberFourRole}{WP03 \& WP06: Informer, PatchTST, Fine-tuning, Ablation \& Báo cáo}
+\newcommand{\MemberFourPct}{20\%}
+
+% Nếu nhóm chỉ có 4 thành viên, đặt \ShowFifthMemberfalse
+\newif\ifShowFifthMember
+\ShowFifthMembertrue
+\newcommand{\MemberFiveName}{Trần Chí Vỹ}
+\newcommand{\MemberFiveID}{3123580065}
+\newcommand{\MemberFiveRole}{WP02: Mô hình cơ sở (LSTM, DLinear) \& hệ độ đo}
+\newcommand{\MemberFivePct}{20\%}
+
+% --- Liên kết kho mã nguồn & triển khai ---
+\newcommand{\RepoGitURL}{https://github.com/Duy-DS/Deep_Learning_Group}
+\newcommand{\RepoGitCommit}{f9782748}
+\newcommand{\RepoDagsHubURL}{https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning}
+\newcommand{\LiveAppURL}{https://pm25.joiboi.app}
+
+% --- Khai báo công cụ AI hỗ trợ (theo Mục 5 — Quy định trung thực học thuật) ---
+\newcommand{\ReportAIDisclosure}{%
+  Nhóm có sử dụng các công cụ trợ lý lập trình và biên tập ngôn ngữ dựa trên AI (Gemini, Antigravity, Copilot) để hỗ trợ rà soát lỗi cú pháp mã nguồn, viết khung kiểm thử đơn vị (\texttt{pytest}), gợi ý cấu trúc trình bày và chuẩn hóa dàn trang \LaTeX. Toàn bộ thiết kế thực nghiệm, mã huấn luyện PyTorch, trọng số mô hình (huấn luyện từ đầu trên GPU Kaggle/Colab), số liệu đo kiểm trong các bảng/biểu đồ và kết luận khoa học đều do nhóm trực tiếp thực thi, đối chiếu với nhật ký thực nghiệm (\texttt{outputs/reports/}, \texttt{mlruns/}) và chịu trách nhiệm hoàn toàn về tính trung thực học thuật.%
+}

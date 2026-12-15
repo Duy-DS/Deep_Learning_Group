@@ -1,0 +1,36 @@
+% ==============================================================================
+% frontmatter/assignment.tex — BẢNG PHÂN CÔNG VÀ ĐÁNH GIÁ MỨC ĐỘ ĐÓNG GÓP
+% ==============================================================================
+\clearpage
+\phantomsection
+\chapter*{BẢNG PHÂN CÔNG VÀ ĐÁNH GIÁ MỨC ĐỘ ĐÓNG GÓP CỦA THÀNH VIÊN}
+\addcontentsline{toc}{chapter}{BẢNG PHÂN CÔNG VÀ ĐÁNH GIÁ MỨC ĐỘ ĐÓNG GÓP}
+\markboth{BẢNG PHÂN CÔNG THÀNH VIÊN}{BẢNG PHÂN CÔNG THÀNH VIÊN}
+
+Nhóm thực hiện (\ReportGroupName) tổ chức triển khai đề tài \code{\ReportProjectCode} theo 6 gói công việc (WP01--WP06) với phân công trách nhiệm cụ thể cho từng thành viên tại bảng dưới đây. Toàn bộ thông tin họ tên, MSSV và tỷ lệ phần trăm đóng góp được quản lý tập trung tại tệp \code{metadata.tex}.
+
+\vspace{6pt}
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{@{}c L{3.3cm} L{2.1cm} Y C{1.6cm} C{1.6cm}@{}}
+\toprule
+\textbf{STT} & \textbf{Họ và tên} & \textbf{MSSV} & \textbf{Gói công việc \& Nhiệm vụ phụ trách chính} & \textbf{Đóng góp} & \textbf{Ký tên} \\
+\midrule
+1 & \MemberOneName & \MemberOneID & \MemberOneRole & \MemberOnePct & \\
+2 & \MemberTwoName & \MemberTwoID & \MemberTwoRole & \MemberTwoPct & \\
+3 & \MemberThreeName & \MemberThreeID & \MemberThreeRole & \MemberThreePct & \\
+4 & \MemberFourName & \MemberFourID & \MemberFourRole & \MemberFourPct & \\
+\ifShowFifthMember
+5 & \MemberFiveName & \MemberFiveID & \MemberFiveRole & \MemberFivePct & \\
+\fi
+\midrule
+\multicolumn{4}{r}{\textbf{Tổng cộng:}} & \textbf{100\%} & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textit{Ghi chú:} Chi tiết 26 nhiệm vụ (T0101--T0604) cùng tiêu chí hoàn thành (Definition of Done -- DoD) được lưu vết trong kho tài liệu quản trị dự án và biên bản nghiệm thu tại \code{course\_project/docs/reports/}.
+\clearpage

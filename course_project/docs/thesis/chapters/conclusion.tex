@@ -1,0 +1,33 @@
+% ==============================================================================
+% chapters/conclusion.tex — KẾT LUẬN VÀ KHUYẾN NGHỊ
+% ==============================================================================
+\clearpage
+\phantomsection
+\chapter*{KẾT LUẬN VÀ KHUYẾN NGHỊ}
+\addcontentsline{toc}{chapter}{KẾT LUẬN VÀ KHUYẾN NGHỊ}
+\markboth{KẾT LUẬN VÀ KHUYẾN NGHỊ}{KẾT LUẬN VÀ KHUYẾN NGHỊ}
+
+\phantomsection
+\section*{1. Những kết quả đạt được của đề tài}
+\addcontentsline{toc}{section}{1. Những kết quả đạt được của đề tài}
+
+Đề tài \code{\ReportProjectCode} đã hoàn thành toàn diện các mục tiêu đề ra từ chuẩn hóa dữ liệu, đối sánh khoa học đến triển khai hệ thống sản xuất thực tế:
+
+\begin{enumerate}
+  \item \textbf{Quy trình dữ liệu và chuẩn thực nghiệm chống rò rỉ (WP01, WP06):} Xây dựng hoàn chỉnh pipeline tiền xử lý nhân quả trên 12 trạm UCI PRSA ($420.768$ bản ghi theo giờ, $D=31$, \code{StandardScaler} thuần Train, $L=96$), tích hợp chọn checkpoint cân bằng mùa (\code{balanced\_dev}) và quản trị tái lập 3 hạt giống $\SeedSet$ với 280 checkpoint \code{.pt} trên DVC/DagsHub.
+  \item \textbf{Tác động biến khí tượng đa biến (RQ1):} Ablation 1 ($H=24$, 3 seeds) khẳng định 30 đặc trưng ngoại sinh khí tượng và 16 phương vị hướng gió giúp giảm $3{,}98\%$ Test MSE trên DLinear ($0{,}8465 \to 0{,}8127$) và giảm $4{,}23\%$ Test MAE trên PatchTST ($0{,}6076 \to 0{,}5819$), đồng thời lý giải rõ vì sao các kiến trúc trộn kênh sớm (LSTM, Informer) bị ảnh hưởng bởi nhiễu chéo kênh.
+  \item \textbf{Đối sánh kiến trúc LSTF và ProbSparse Attention (RQ2):} Xác lập bức tranh phân vai rõ nét qua $\HorizonSet$: DLinear đạt Test MSE thấp nhất cả 4 chân trời ($0{,}8127 \to 1{,}4767$) với chỉ $46\text{--}66\,\text{MB}$ VRAM; PatchTST dẫn đầu toàn diện về Test MAE ($0{,}5819$ hay $46{,}96\,\ugm$ ở $H=24$), bắt đỉnh PeakCap ($72{,}76\%$ ở $H=24$; $51{,}58\%$ ở $H=192$) và phân tầng AQI-4 ($71{,}02\%$ ở 6h; $53{,}64\%$ ở 24h). Trên Informer, ProbSparse Attention tiết kiệm $9{,}52\%\text{--}12{,}33\%$ VRAM đồng thời giảm $0{,}80\%\text{--}2{,}14\%$ RMSE so với Full Attention.
+  \item \textbf{Tinh chỉnh cục bộ theo trạm (Mở rộng H4):} Thực nghiệm 192 mô hình chuyên biệt và đối chứng 4 chiến lược Cách B chứng minh \code{gradual\_unfreeze} mang lại cải thiện nổi bật ở chân trời trung--dài: Informer cải thiện $12/12$ trạm tại $H=48$ ($+5{,}14\%$ MSE) và $11/12$ trạm tại $H=192$ (MSE $1{,}4327$ -- thấp nhất toàn bảng); DLinear cải thiện $12/12$ trạm tại $H=192$ ($+2{,}54\%$ MSE).
+  \item \textbf{Giải thích mô hình XAI (RQ3):} Kết hợp SHAP và Integrated Gradients ($\delta_{\text{Riemann}} = 3{,}24\times 10^{-7}$) lượng hóa sự tăng vọt hơn $3{,}2\times$ của điểm sương (\code{dewp}) và áp suất (\code{pres}) tại các đỉnh Smog Spikes ($\ge\ug{150}$), trong đó mô hình đa biến giảm tới $2{,}75\%$ MAE (Cohort B WP04) và $7{,}13\%$ MAE (Cohort B v3 canonical) tại tầm $H=12$ giờ.
+  \item \textbf{Đóng gói MLOps và ứng dụng sản xuất (WP05):} Vượt 138/138 unit test live, xuất 68/68 mô hình ONNX (\code{opset=17}, sai lệch số học $<4{,}2\times 10^{-7}$) và vận hành ổn định \textit{Beijing $\PM$ Atmospheric Observatory} (FastAPI Torch-Free, React 19/ECharts 5, Multi-stage Docker) trên VPS $837\,\text{MiB}$ RAM với đỉnh bộ nhớ $239{,}07\,\text{MiB}$ ($0{,}0\,\text{MiB}$ swap).
+\end{enumerate}
+
+\phantomsection
+\section*{2. Khuyến nghị triển khai và hướng phát triển}
+\addcontentsline{toc}{section}{2. Khuyến nghị triển khai và hướng phát triển}
+
+\begin{itemize}
+  \item \textbf{Khuyến nghị vận hành thực tiễn:} Đối với hệ thống cảnh báo chất lượng không khí đô thị, nên triển khai song song hai kiến trúc theo mục tiêu: dùng \textbf{PatchTST} (kết hợp tinh chỉnh cục bộ ở trạm trọng điểm) cho cảnh báo sớm ngắn--trung hạn ($6\text{h}\text{--}24\text{h}$) nhằm tối đa hóa độ chính xác AQI và tỷ lệ bắt đỉnh Heavy Smog; đồng thời dùng \textbf{DLinear} (hoặc \textbf{Informer} đã tinh chỉnh \code{gradual\_unfreeze}) cho dự báo xu hướng dài hạn ($48\text{h}\text{--}192\text{h}$) trên hạ tầng tài nguyên hạn chế, kết hợp bảng điều khiển IG giám sát ngưỡng điểm sương và hướng gió để chủ động điều tiết phát thải.
+  \item \textbf{Hướng nghiên cứu tiếp theo:} Mở rộng sang Mạng nơ-ron Đồ thị Không--Thời gian (Spatio-Temporal GNN) hợp nhất dữ liệu dự báo thời tiết số trị NWP để triệt tiêu độ trễ pha; bổ sung dự báo xác suất (Quantile Loss, Conformal Prediction) cung cấp dải tin cậy cho cảnh báo y tế; đồng thời lượng tử hóa ONNX INT8 cho triển khai biên (Edge AI) và chuyển giao sang mạng lưới quan trắc bụi mịn tại Việt Nam.
+\end{itemize}
+\clearpage

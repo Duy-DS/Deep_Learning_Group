@@ -1,0 +1,105 @@
+% ==============================================================================
+% appendices/app_a_config.tex — PHỤ LỤC A: CẤU HÌNH THAM SỐ HỆ THỐNG
+% ==============================================================================
+\chapter{Cấu hình tham số hệ thống (\code{configs/default.yaml})}
+\label{app:config}
+
+Tệp \code{configs/default.yaml} đóng vai trò Nguồn Sự Thật Duy Nhất (\textit{Single Source of Truth}) cho toàn bộ thực nghiệm bản v3 của đề tài \code{\ReportProjectCode}. Cấu hình được nạp tập trung qua \code{yaml.safe\_load} vào \code{argparse.ArgumentParser}, \code{MLOpsConfig.from\_yaml()}, \code{load\_preprocess\_config()}, \code{ObservatoryConfig} và được \code{dvc.yaml} theo dõi làm tham số cho các stage huấn luyện, tinh chỉnh và đồng bộ. Bốn khóa bảo mật (\code{dagshub\_owner}, \code{dagshub\_username}, \code{run\_owner}, \code{tracking\_uri}) được để rỗng trong YAML và chỉ nạp động qua tệp \code{.env} hoặc biến môi trường Secrets.
+
+\section{Danh mục cấu hình tham số chuẩn theo từng phân hệ}
+
+{\footnotesize\setlength{\tabcolsep}{3.2pt}\renewcommand{\arraystretch}{1.12}
+\begin{longtable}{@{}L{2.0cm} L{3.3cm} L{5.6cm} L{4.0cm}@{}}
+\caption{Danh mục tham số chuẩn theo 7 phân hệ trong \code{configs/default.yaml} (bản chốt v3).}
+\label{tab:appa-default-yaml} \\
+\toprule
+\textbf{Phân hệ} & \textbf{Khóa chính} & \textbf{Giá trị chuẩn v3} & \textbf{Vai trò kỹ thuật} \\
+\midrule
+\endfirsthead
+\multicolumn{4}{r}{\footnotesize\textit{(Tiếp theo Bảng \ref{tab:appa-default-yaml})}} \\
+\toprule
+\textbf{Phân hệ} & \textbf{Khóa chính} & \textbf{Giá trị chuẩn v3} & \textbf{Vai trò kỹ thuật} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\code{paths} & \code{data\_dir}, \code{global\_ckpt\_dir}, \code{station\_ckpt\_dir}, \code{report\_dir}, \code{ablation\_dir}, \code{scaler\_template} & \code{data/preprocess}, \code{outputs/checkpoints/global}, \code{outputs/checkpoints/stations}, \code{outputs/reports}, \code{outputs/ablation}, \code{scaler\_12stations\_{mode}.joblib} & Quy hoạch đường dẫn dữ liệu, trọng số, mẫu bộ chuẩn hóa và kho log MLflow. \\
+\midrule
+\code{data} & \code{mode}, \code{stations}, \code{target\_col}, \code{lookback}, \code{horizon}, \code{train\_stride}, \code{eval\_stride}, \code{train\_end}, \code{train\_dev\_end}, \code{dev\_end}, \code{include\_wind\_onehot} & \code{multivariate}, 12 trạm UCI PRSA, \code{pm2.5}, $L=96$, $H=24$, \code{stride} $4/1$, mốc cắt \code{2015-12-31}, \code{2016-04-30}, \code{2016-08-31}, 11 liên tục + 4 Sin/Cos + 16 \code{wd\_*} ($D=31$) & Định nghĩa cửa sổ trượt, ranh giới 4 tập không rò rỉ và không gian đặc trưng $D=31$. \\
+\midrule
+\code{pretrain} \& \code{wp02\_baseline} & \code{models}, \code{seeds}, \code{batch\_size}, \code{epochs}, \code{patience}, \code{lr}, \code{weight\_decay}, \code{val\_selection\_mode}, \code{loss\_fn}, \code{optimizer}, \code{scheduler}, \code{use\_amp} & 4 mô hình, $\SeedSet$, \code{batch=512}, 25 epochs, \code{patience=5}, \code{balanced\_dev}, \code{PeakShapeLoss} ($\tau_z{=}0{,}84$, $\alpha{=}0{,}15$, $\lambda_{\Delta}{=}0{,}05$, $w_{\max}{=}3{,}0$), \code{MSELoss}, AdamW ($\text{wd}=3\times 10^{-2}$), \code{StepwiseWarmupCosine} (warmup 15\%), AMP=True & Giao thức huấn luyện đa seed, hàm mất mát bắt đỉnh và chọn checkpoint cân bằng mùa. \\
+\midrule
+\code{models} & \code{lstm.*}, \code{dlinear.*}, \code{informer.*}, \code{informer\_full.*}, \code{patchtst.*} & LSTM (128, 2 tầng, v3: $\text{do}=0{,}35, \text{lr}=1{,}5\times 10^{-4}$); DLinear ($k=25, \text{lr}=10^{-3}$); Informer ($d=128, h=4, e=2, d_l=1, c=5/96, \text{do}=0{,}25$, v3: $\text{lr}=10^{-4}$, \code{deterministic\_eval=True}); PatchTST ($P=12, S=6, e=3, \text{do}=0{,}30, \text{lr}=2\times 10^{-4}$); tất cả tắt RevIN & Khai báo siêu tham số kiến trúc riêng cho từng mạng và khóa tắt RevIN. \\
+\midrule
+\code{finetune} & \code{batch\_size}, \code{epochs}, \code{lr}, \code{backbone\_lr\_ratio}, \code{loss\_type}, \code{strategies}, \code{lora\_rank}, \code{l2sp\_alpha}, \code{stride} & \code{batch=64}, 15 epochs, \code{patience=5}, $\text{lr}=1{,}5\times 10^{-4}$, tỷ lệ backbone $0{,}05$, \code{mse}, 4 chiến lược Cách B, LoRA ($r=4, \alpha=8$), $\lambda_{\text{L2-SP}}=10^{-3}$, \code{stride=2}, \code{balanced\_dev} & Điều phối tinh chỉnh cục bộ 12 trạm chống quên thảm họa. \\
+\midrule
+\code{xai} & \code{background\_split}, \code{eval\_split}, \code{background\_samples}, \code{eval\_samples}, \code{seed} & \code{train}, \code{test}, 100, 200, \code{nsamples=100}, \code{seed=42}, \code{cuda} & Cấu hình phân hệ SHAP/IG bảo đảm tập nền thuần Train. \\
+\midrule
+\code{mlops} & \code{dagshub\_repo}, \code{experiment\_scope}, \code{dvc\_protocol}, \code{offline\_fallback}, \code{registry.*} & \code{beijing-pm25-deeplearning}, \code{official}, S3, \code{offline\_fallback=true} (SQLite), prefix \code{BPM25}, alias \code{candidate}/\code{champion} & Quản trị đồng bộ DagsHub/DVC S3, MLflow Registry và dự phòng ngoại tuyến. \\
+\end{longtable}}
+
+\begin{lstlisting}[caption={Trích đoạn cốt lõi tệp \code{configs/default.yaml} (Single Source of Truth -- bản v3).}, label={lst:appa-yaml}]
+data:
+  mode: "multivariate"          # D=31 (15 base + 16 wd_*) | univariate (D=1)
+  num_stations: 12
+  target_col: "pm2.5"
+  target_idx: 0
+  lookback: 96
+  horizon: 24
+  train_stride: 4
+  eval_stride: 1
+  train_end: "2015-12-31 23:00:00"
+  train_dev_end: "2016-04-30 23:00:00"
+  dev_end: "2016-08-31 23:00:00"
+  num_continuous_features: 11
+  include_wind_onehot: true
+
+pretrain:
+  models: ["lstm", "dlinear", "informer", "patchtst"]
+  seeds: [42, 1024, 2026]
+  batch_size: 512
+  epochs: 25
+  patience: 5
+  lr: 2.0e-4
+  dlinear_lr: 1.0e-3
+  weight_decay: 3.0e-2
+  dropout: 0.30
+  use_residual_anchor: false
+  val_selection_mode: "balanced_dev"   # 50/50 train_dev (winter) & dev (summer)
+  loss_fn: "PeakShapeLoss"
+  peak_threshold_z: 0.84               # ~150 ug/m3 in train z-score space
+  peak_alpha: 0.15
+  diff_weight: 0.05
+  peak_max_weight: 3.0
+  eval_metric: "MSELoss"
+  optimizer: "AdamW"
+  scheduler: "StepwiseWarmupCosine"
+  warmup_ratio: 0.15
+  min_lr_ratio: 0.01
+  max_grad_norm: 1.0
+  use_amp: true
+\end{lstlisting}
+
+\section{Đối chiếu cấu hình kiểm thử nhanh (\code{configs/smoke\_test.yaml}) và cơ chế ghi đè}
+
+Tệp \code{configs/smoke\_test.yaml} kế thừa nguyên vẹn lược đồ khóa của \code{configs/default.yaml} nhưng thu gọn quy mô để xác minh toàn tuyến 6 bước trên CPU dưới 5 phút (thực tế $77{,}08$ giây) mà không ghi đè tài nguyên chính thức (\cref{tab:appa-smoke}). Khi thực thi, thứ tự ưu tiên nạp tham số tăng dần là: (1) giá trị trong tệp YAML; (2) cờ dòng lệnh CLI (ví dụ \code{--horizon 48 --mode univariate}); và (3) biến môi trường bảo mật (\code{DAGSHUB\_OWNER}, \code{DAGSHUB\_USERNAME}, \code{RUN\_OWNER}, \code{MLOPS\_SCOPE}).
+
+\begin{table}[htbp]
+\centering
+\caption{Đối chiếu cấu hình huấn luyện chính thức (\code{default.yaml}) và kiểm thử nhanh (\code{smoke\_test.yaml}).}
+\label{tab:appa-smoke}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{4.5cm} Y Y@{}}
+\toprule
+\textbf{Tiêu chí đối chiếu} & \textbf{\code{configs/default.yaml}} & \textbf{\code{configs/smoke\_test.yaml}} \\
+\midrule
+Số trạm xử lý (\code{data.stations}) & 12 trạm chuẩn UCI PRSA & 2 trạm đại diện (\textit{Aotizhongxin}, \textit{Changping}) \\
+Số epoch (\code{pretrain.epochs}) & 25 epochs (kèm \code{patience=5}) & 1 epoch \\
+Giới hạn batch/epoch & \code{null} (chạy toàn bộ tập dữ liệu) & 2 batch/epoch \\
+Thư mục đầu ra \& log (\code{paths.*}) & \code{outputs/} và \code{mlruns/} & \code{outputs\_test/} và \code{mlruns\_test/} (cô lập) \\
+Mục đích sử dụng & Huấn luyện chính thức GPU (3 seeds, 4 chân trời) & Kiểm thử End-to-End 6 bước trên CPU $< 5$ phút \\
+\bottomrule
+\end{tabularx}
+\end{table}

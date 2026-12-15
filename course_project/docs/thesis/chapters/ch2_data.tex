@@ -1,0 +1,209 @@
+% ==============================================================================
+% chapters/ch2_data.tex — CHƯƠNG 2: DỮ LIỆU VÀ QUY TRÌNH TIỀN XỬ LÝ
+% ==============================================================================
+\chapter{DỮ LIỆU VÀ QUY TRÌNH TIỀN XỬ LÝ CHỐNG RÒ RỈ DỮ LIỆU}
+\label{ch:data}
+
+\section{Tổng quan bộ dữ liệu chất lượng không khí đa điểm Bắc Kinh (UCI PRSA)}
+\label{sec:ch2-overview}
+
+\subsection{Giới thiệu bộ dữ liệu}
+Nghiên cứu sử dụng bộ dữ liệu \textit{Beijing Multi-Site Air Quality Data} (UCI Machine Learning Repository, ID 501) \cite{chen2017beijing,zhang2017beijing}, thu thập theo chu kỳ hàng giờ từ 12 trạm quan trắc độc lập tại Bắc Kinh trong giai đoạn từ 01/03/2013 đến 28/02/2017 (4 năm liên tục). Mỗi trạm có đúng $35.064$ bản ghi theo giờ (khoảng cách trung vị đúng 1 giờ, $0$ khoảng đứt gãy dấu thời gian trong \code{sequence\_summary.csv}), tạo thành tổng cộng $12 \times 35.064 = 420.768$ bản ghi không trùng lặp.
+
+\subsection{Cấu trúc và các nhóm biến dữ liệu}
+Bộ dữ liệu gốc gồm 18 cột quan trắc phân thành ba nhóm chức năng (tổng hợp tại \cref{tab:ch2-variables}):
+\begin{itemize}
+  \item \textbf{Nhóm 1 — Chất lượng không khí (6 biến):} \code{pm2.5} (biến mục tiêu), \code{pm10}, \code{so2}, \code{no2}, \code{co} và \code{o3}.
+  \item \textbf{Nhóm 2 — Thông số khí tượng (6 biến):} nhiệt độ (\code{temp}), áp suất khí quyển (\code{pres}), nhiệt độ điểm sương (\code{dewp}), lượng mưa (\code{rain}), tốc độ gió (\code{wspm}) và hướng gió phân loại 16 phương vị (\code{wd}).
+  \item \textbf{Nhóm 3 — Định danh thời gian và không gian:} \code{year}, \code{month}, \code{day}, \code{hour} (tổ hợp thành dấu thời gian \code{datetime}) và tên trạm quan trắc (\code{station}).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu trúc các nhóm biến trong bộ dữ liệu gốc UCI PRSA (12 trạm Bắc Kinh).}
+\label{tab:ch2-variables}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm} L{2.8cm} L{2.2cm} Y@{}}
+\toprule
+\textbf{Nhóm biến} & \textbf{Ký hiệu cột} & \textbf{Đơn vị / Kiểu} & \textbf{Ý nghĩa vật lý trong bài toán dự báo} \\
+\midrule
+Bụi mục tiêu & \code{pm2.5} & \ugm & Nồng độ bụi mịn $\PM$ — biến đích cần dự báo \\
+Chất đồng phát thải & \code{pm10}, \code{so2}, \code{no2}, \code{co}, \code{o3} & \ugm & Bụi thô và các khí tiền chất giao thông, đốt nhiên liệu, phản ứng quang hóa \\
+Khí tượng liên tục & \code{temp}, \code{dewp}, \code{pres}, \code{rain}, \code{wspm} & \unit{\celsius}, \unit{\hecto\pascal}, \unit{\milli\meter}, \unit{\meter\per\second} & Điều tiết lớp nghịch nhiệt, độ ẩm ngưng tụ sol khí, rửa trôi mưa và cường độ gió khuếch tán \\
+Khí tượng phân loại & \code{wd} & 16 hướng gió & Hướng di chuyển khối khí (luồng sạch Tây Bắc vs. luồng ẩm/bụi từ phía Nam) \\
+Không -- thời gian & \code{year..hour}, \code{station} & Dấu thời gian, 12 trạm & Xác định thứ tự nhân quả, tính chu kỳ ngày/mùa và cô lập ranh giới từng trạm \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Đặc điểm dữ liệu đa điểm}
+Các trạm quan trắc hoạt động độc lập tại các vùng sinh thái -- đô thị khác nhau nên ghi nhận điều kiện vi khí hậu khác biệt ngay tại cùng một thời điểm. Việc học trên hợp nhất 12 trạm giúp mô hình tiếp xúc với phổ trạng thái khí quyển phong phú gấp 12 lần, nhưng bắt buộc quy trình tiền xử lý phải bảo toàn định danh \code{station} và tuyệt đối không nối hoặc nội suy xuyên ranh giới giữa hai trạm.
+
+% ==============================================================================
+\section{Phân tích khám phá dữ liệu (EDA) và bất đối xứng không -- thời gian}
+\label{sec:ch2-eda}
+
+Phân tích khám phá dữ liệu (\code{notebooks/01\_eda.ipynb}) được thực hiện nhằm lượng hóa chất lượng dữ liệu, tỷ lệ khuyết thiếu, độ lệch phân phối, cấu trúc chu kỳ và tương quan đa biến trước khi thiết kế pipeline tiền xử lý.
+
+\subsection{Chất lượng dữ liệu và phân bố giá trị khuyết thiếu}
+Trên toàn bộ ma trận $420.768$ bản ghi, tỷ lệ giá trị thiếu tổng thể là $0{,}98\%$ ($82.766$ ô, 0 bản ghi trùng lặp). Như thống kê tự động từ dữ liệu gốc tại \cref{tab:ch2-missing}, các biến khí phát thải có tỷ lệ thiếu cao nhất (\code{co}: $4{,}92\%$, \code{o3}: $3{,}16\%$, \code{no2}: $2{,}88\%$), biến mục tiêu \code{pm2.5} thiếu $2{,}08\%$ ($8.739$ giờ), trong khi các biến khí tượng có độ hoàn thiện rất cao (dưới $0{,}10\%$, riêng \code{wd} thiếu $0{,}43\%$). Xét theo trạm, tỷ lệ thiếu \code{pm2.5} dao động từ $1{,}09\%$ (\textit{Wanliu}) đến $2{,}72\%$ (\textit{Huairou}).
+
+\input{tables/tab_ch2_missing}
+
+\subsection{Bất đối xứng thời gian, phân phối đuôi dày và tương quan khí tượng}
+Kết quả trực quan hóa từ dữ liệu gốc tại \cref{fig:ch2-eda-dist} và \cref{fig:ch2-eda-corr} bộc lộ ba đặc trưng định hướng trực tiếp cho thiết kế mô hình:
+\begin{enumerate}
+  \item \textbf{Phân phối lệch phải cực mạnh (\cref{fig:ch2-eda-dist}a):} Nồng độ $\PM$ tập trung ở vùng trung vị $58{,}0\,\ugm$ (trung bình tập Train $82{,}19\,\ugm$, độ lệch chuẩn $80{,}70\,\ugm$), nhưng có đuôi phải kéo dài vượt xa ngưỡng Heavy Smog $\ug{150}$ tới trên $\ug{800}$--$\ug{900}$, tạo sự mất cân bằng nghiêm trọng giữa ngày bình thường và ngày Smog Spike.
+  \item \textbf{Chu kỳ ngày--đêm và mùa vụ rõ nét (\cref{fig:ch2-eda-dist}b):} Nồng độ bụi tăng mạnh vào ban đêm (lớp biên khí quyển hạ thấp) và bùng phát đỉnh vào các tháng mùa Đông (tháng 11--02) so với mùa Hè (tháng 05--08). Chính sự phân cực mùa vụ này đòi hỏi chiến lược chia tập khớp mùa và cơ chế chọn checkpoint cân bằng \code{balanced\_dev}.
+  \item \textbf{Bất đối xứng không gian và tương quan đa biến (\cref{fig:ch2-eda-corr}):} Các trạm nền phía Bắc (\textit{Dingling} trung vị $42\,\ugm$, \textit{Changping} $49\,\ugm$) sạch hơn rõ rệt các trạm nội đô và phía Nam (\textit{Dongsi}, \textit{Aotizhongxin}, \textit{Wanshouxigong}). Về tương quan, $\PM$ liên kết chặt với $\PMten$, $\text{CO}$, $\NOtwo$, $\SOtwo$, đồng thời tương quan nghịch với tốc độ gió (\code{wspm}) và chịu chi phối mạnh từ tần suất các hướng gió Đông Bắc (\code{NE}, \code{ENE}) và Tây Bắc (\code{NW}, \code{NNW}).
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.92\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{pm25_distribution_outliers.png}
+  \caption{Phân phối lệch phải và ngoại lai của $\PM$.}
+\end{subfigure}
+
+\vspace{6pt}
+\begin{subfigure}[t]{0.72\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{temporal_patterns.png}
+  \caption{Biến thiên chu kỳ theo giờ trong ngày, tháng trong năm và thứ trong tuần.}
+\end{subfigure}
+\caption{Kết quả phân tích khám phá phân phối đuôi dày và tính chu kỳ thời gian của nồng độ $\PM$ trên 12 trạm Bắc Kinh (\code{outputs/eda/}).}
+\label{fig:ch2-eda-dist}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.52\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{correlation_heatmap.png}
+  \caption{Ma trận tương quan giữa các biến ô nhiễm và khí tượng.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.45\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{wind_direction_counts.png}
+  \caption{Phân bố tần suất 16 phương vị hướng gió (\code{wd}).}
+\end{subfigure}
+\caption{Tương quan đa biến khí tượng -- chất ô nhiễm và phân bố 16 hướng gió trên bộ dữ liệu UCI PRSA (\code{outputs/eda/}).}
+\label{fig:ch2-eda-corr}
+\end{figure}
+
+% ==============================================================================
+\section{Quy trình làm sạch và kỹ thuật đặc trưng}
+\label{sec:ch2-feature-eng}
+
+Toàn bộ thao tác tiền xử lý được thực hiện độc lập theo từng trạm và cô lập theo từng phân vùng thời gian sau khi chia tập nhằm bảo đảm không có thông tin tương lai rò rỉ ngược về quá khứ.
+
+\subsection{Xử lý dữ liệu khuyết thiếu bằng nội suy tuyến tính và Forward Fill}
+\label{subsec:ch2-imputation}
+
+Đối với các biến liên tục, khoảng thiếu ngắn bên trong từng phân vùng của mỗi trạm được điền bằng nội suy tuyến tính giữa hai quan sát hợp lệ gần nhất $(t_1, x_{t_1})$ và $(t_2, x_{t_2})$, kết hợp \textit{Forward Fill} (và giá trị trung vị của tập Train đối với thiếu đầu chuỗi trong luồng suy luận nhân quả):
+\begin{equation}
+  x_t = x_{t_1} + \frac{t - t_1}{t_2 - t_1}\,(x_{t_2} - x_{t_1}), \qquad
+  x_t^{\text{ffill}} = x_{t-1}.
+  \label{eq:ch2-imputation}
+\end{equation}
+Cần phân biệt rõ giữa hai bối cảnh: trong khâu huấn luyện ngoại tuyến (đã cắt rạch ròi 4 phân vùng trước khi điền khuyết), nội suy tuyến tính nội phân vùng bảo đảm không bao giờ sử dụng điểm dữ liệu vượt ranh giới Train sang Train-Dev/Dev/Test; còn trong luồng tải lên suy luận thời gian thực (\code{prep\_v1\_wp01\_causal\_upload}), hệ thống chỉ áp dụng điền khuyết thuần nhân quả ($\le t_0$) bằng Forward Fill và trung vị Train (\code{imputation\_stats\_wp01.json}) để bảo đảm bất biến trước mọi nhiễu ở tương lai $> t_0$. Biến phân loại hướng gió \code{wd} được điền bằng Forward Fill (mặc định hướng trội \code{NW} nếu khuyết ở đầu chuỗi).
+
+\subsection{Mã hóa hướng gió (One-Hot 16 chiều) và chu kỳ thời gian (Sin/Cos)}
+\label{subsec:ch2-encoding}
+
+\paragraph{1. Mã hóa One-Hot 16 phương vị hướng gió.}
+Biến hướng gió \code{wd} mang bản chất danh mục phương vị, không có thứ tự tuyến tính nên không thể gán số nguyên tùy ý. Hệ thống mã hóa thành 16 cột nhị phân độc lập tương ứng 16 hướng la bàn (\code{wd\_N}, \code{wd\_NNE}, \code{wd\_NE}, \code{wd\_ENE}, \code{wd\_E}, \code{wd\_ESE}, \code{wd\_SE}, \code{wd\_SSE}, \code{wd\_S}, \code{wd\_SSW}, \code{wd\_SW}, \code{wd\_WSW}, \code{wd\_W}, \code{wd\_WNW}, \code{wd\_NW}, \code{wd\_NNW}), giúp mô hình học trực tiếp ảnh hưởng vật lý riêng của từng luồng gió mà không áp đặt quan hệ thứ tự giả tạo.
+
+\paragraph{2. Mã hóa chu kỳ thời gian Sin/Cos.}
+Để bảo toàn tính liên tục tuần hoàn giữa giờ 23 với giờ 0 và giữa tháng 12 với tháng 1, biến giờ $h \in \{0, \dots, 23\}$ và tháng $m \in \{1, \dots, 12\}$ được ánh xạ lên đường tròn đơn vị:
+\begin{align}
+  \mathrm{hour}_{\sin} &= \sin\!\left(\frac{2\pi h}{24}\right), &
+  \mathrm{hour}_{\cos} &= \cos\!\left(\frac{2\pi h}{24}\right), \nonumber \\
+  \mathrm{month}_{\sin} &= \sin\!\left(\frac{2\pi m}{12}\right), &
+  \mathrm{month}_{\cos} &= \cos\!\left(\frac{2\pi m}{12}\right).
+  \label{eq:ch2-cyclical}
+\end{align}
+
+Sau mã hóa, không gian đặc trưng đa biến có đúng $D = 31$ chiều: $11$ biến chất lượng không khí \& khí tượng liên tục $+$ $4$ đặc trưng chu kỳ Sin/Cos $+$ $16$ cột One-Hot hướng gió (\cref{tab:ch2-features-31}).
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu trúc 31 đặc trưng đầu vào sau tiền xử lý (\code{mode=multivariate}).}
+\label{tab:ch2-features-31}
+\footnotesize
+\setlength{\tabcolsep}{6pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{0.88\textwidth}{@{}L{4.8cm} C{1.8cm} Y@{}}
+\toprule
+\textbf{Nhóm đặc trưng} & \textbf{Số chiều} & \textbf{Danh sách cột chuẩn hóa} \\
+\midrule
+Chất lượng không khí \& Khí tượng & 11 & \code{pm2.5}, \code{pm10}, \code{so2}, \code{no2}, \code{co}, \code{o3}, \code{temp}, \code{pres}, \code{dewp}, \code{rain}, \code{wspm} \\
+Chu kỳ thời gian (Sin/Cos) & 4 & \code{hour\_sin}, \code{hour\_cos}, \code{month\_sin}, \code{month\_cos} \\
+Hướng gió One-Hot (16 phương vị) & 16 & \code{wd\_N}, \code{wd\_NNE}, \code{wd\_NE}, \dots, \code{wd\_NW}, \code{wd\_NNW} \\
+\midrule
+\textbf{Tổng cộng ($D$)} & \textbf{31} & \textit{Chế độ đơn biến ($D=1$) chỉ giữ duy nhất cột \code{pm2.5}} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Chiến lược phân chia tuần tự và chuẩn hóa chống rò rỉ dữ liệu}
+\label{sec:ch2-split-scale}
+
+\subsection{Phân chia tuyến tính theo trục thời gian khớp chu kỳ mùa vụ}
+Thay vì xáo trộn ngẫu nhiên gây rò rỉ tương lai, dữ liệu của từng trạm được sắp xếp tăng dần theo \code{datetime} và cắt tuyến tính thành 4 phân vùng không chồng lấn (\cref{fig:ch2-pipeline}a):
+\begin{itemize}
+  \item \textbf{Train} (01/03/2013 -- 31/12/2015; $298.368$ dòng, $70{,}9\%$): dùng duy nhất để huấn luyện trọng số và khớp bộ chuẩn hóa.
+  \item \textbf{Train-Dev} (01/01/2016 -- 30/04/2016; $34.848$ dòng, $8{,}3\%$): phản ánh mùa Đông--Xuân có nền ô nhiễm cao (phương sai Z-score $0{,}8735$).
+  \item \textbf{Dev} (01/05/2016 -- 31/08/2016; $35.424$ dòng, $8{,}4\%$): phản ánh mùa Hè có nền ô nhiễm ổn định (phương sai $0{,}2619$).
+  \item \textbf{Test} (01/09/2016 -- 28/02/2017; $52.128$ dòng, $12{,}4\%$): bao trọn mùa Thu--Đông cao điểm ô nhiễm ($50.700$ cửa sổ đánh giá ở $H=24$), cô lập tuyệt đối khỏi mọi quyết định huấn luyện.
+\end{itemize}
+Về mặt thiết kế so với phác thảo tỷ lệ $60/10/10/20$ ban đầu trong Proposal, việc dịch nhẹ các mốc cắt để khớp chính xác ranh giới mùa Đông--Xuân (\code{train\_dev}) và mùa Hè (\code{dev}) cho phép cơ chế \code{balanced\_dev} đánh giá công bằng trên cả hai chế độ khí hậu mà vẫn giữ nguyên nguyên tắc nhân quả tuyệt đối.
+
+\subsection{Nguyên tắc Train-only StandardScaler và phòng chống rò rỉ}
+Do các biến đầu vào có thang đo chênh lệch hàng nghìn lần (áp suất $\sim 1010\,\text{hPa}$, $\text{CO} \sim 900\,\ugm$, hướng gió One-Hot $\in \{0,1\}$), toàn bộ đặc trưng được chuẩn hóa bằng \code{StandardScaler} của scikit-learn \cite{pedregosa2011sklearn}:
+\begin{equation}
+  z = \frac{x - \mu_{\text{train}}}{\sigma_{\text{train}}}.
+  \label{eq:ch2-zscore}
+\end{equation}
+Theo nguyên tắc \textbf{Train-only}, bộ tham số $(\mu_{\text{train}}, \sigma_{\text{train}})$ chỉ được tính duy nhất trên tập Train (\code{scaler.fit(train)}), lưu cố định bằng \code{joblib}, rồi áp dụng phép biến đổi (\code{transform}) lên Train-Dev, Dev và Test. Cách làm này ngăn hoàn toàn thông tin thống kê tương lai xâm nhập vào quá trình huấn luyện và bảo đảm tính nhất quán giữa pha huấn luyện, đánh giá và triển khai ONNX.
+
+\input{figures/fig_ch2_pipeline}
+
+% ==============================================================================
+\section{Thiết kế bộ tạo cửa sổ trượt (Sliding Window) và hợp đồng Tensor}
+\label{sec:ch2-sliding-window}
+
+Để biến chuỗi quan sát liên tục thành các mẫu học có giám sát, bộ tạo cửa sổ trượt (\code{make\_sliding\_windows} trong \code{src/data\_pipeline/dataset.py}) sử dụng độ dài lịch sử cố định $L = 96$ giờ (4 ngày) và 4 chân trời dự báo $\HorizonSet$ giờ (tương ứng 1, 2, 4 và 8 ngày). Tại mỗi chỉ số bắt đầu $i$ hợp lệ trong cùng một trạm:
+\begin{equation}
+  \Xmat_i = \bigl[\mathbf{x}_i, \mathbf{x}_{i+1}, \dots, \mathbf{x}_{i+95}\bigr] \in \R^{96 \times D}, \qquad
+  \mathbf{y}_i = \bigl[p_{i+96}, p_{i+97}, \dots, p_{i+95+H}\bigr] \in \R^{H},
+  \label{eq:ch2-sliding-window}
+\end{equation}
+trong đó $\mathbf{x}_k \in \R^D$ là vector đặc trưng tại giờ $k$ và $p_k$ là nồng độ $\PM$ chuẩn hóa. Sau khi tạo một mẫu, cửa sổ dịch theo bước nhảy \code{stride} (\code{train\_stride = 4} cho Pre-training tạo 74.244 cửa sổ nhằm giảm trùng lặp mẫu liên trạm và tăng tốc $2\times$; \code{stride = 2} cho Fine-tuning đơn trạm; và \code{eval\_stride = 1} cho toàn bộ tập đánh giá).
+
+Toàn bộ dữ liệu được gom nhóm theo \code{station} và sắp xếp theo \code{datetime} trước khi trượt cửa sổ (\cref{fig:ch2-pipeline}b), bảo đảm 100\% không ghép nối hai trạm khác nhau vào cùng một mẫu. \cref{tab:ch2-tensor-contract} tóm tắt hợp đồng kích thước tensor chuẩn hóa kiểu \code{float32} dùng xuyên suốt toàn bộ hệ thống.
+
+\begin{table}[htbp]
+\centering
+\caption{Hợp đồng kích thước Tensor đầu vào và đầu ra giữa Data Pipeline và tầng mô hình PyTorch.}
+\label{tab:ch2-tensor-contract}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}L{4.8cm} L{2.4cm} Y@{}}
+\toprule
+\textbf{Thành phần Tensor} & \textbf{Kích thước chuẩn} & \textbf{Ghi chú hợp đồng dữ liệu} \\
+\midrule
+Đầu vào đa biến ($\Xmat$) & $[B, 96, 31]$ & 11 biến liên tục + 4 Sin/Cos + 16 One-Hot hướng gió (\code{float32}) \\
+Đầu vào đơn biến ($\Xmat$) & $[B, 96, 1]$ & Chỉ giữ lịch sử nồng độ $\PM$ phục vụ Ablation 1 (RQ1) \\
+Đầu ra dự báo ($\Yhat$) tại $H = 24$ & $[B, 24, 1]$ & Dự báo 1 ngày tiếp theo (50.700 cửa sổ Test) \\
+Đầu ra dự báo ($\Yhat$) tại $H = 48$ & $[B, 48, 1]$ & Dự báo 2 ngày tiếp theo \\
+Đầu ra dự báo ($\Yhat$) tại $H = 96$ & $[B, 96, 1]$ & Dự báo 4 ngày tiếp theo \\
+Đầu ra dự báo ($\Yhat$) tại $H = 192$ & $[B, 192, 1]$ & Dự báo 8 ngày tiếp theo \\
+\bottomrule
+\end{tabularx}
+\end{table}

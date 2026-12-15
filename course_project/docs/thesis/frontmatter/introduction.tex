@@ -1,0 +1,119 @@
+% ==============================================================================
+% frontmatter/introduction.tex — PHẦN MỞ ĐẦU
+% ==============================================================================
+\clearpage
+\phantomsection
+\chapter*{PHẦN MỞ ĐẦU}
+\addcontentsline{toc}{chapter}{PHẦN MỞ ĐẦU}
+\markboth{PHẦN MỞ ĐẦU}{PHẦN MỞ ĐẦU}
+
+\phantomsection
+\section*{1. Lý do chọn đề tài}
+\addcontentsline{toc}{section}{1. Lý do chọn đề tài}
+
+Ô nhiễm không khí đô thị, đặc biệt là nồng độ bụi mịn có đường kính khí động học nhỏ hơn hoặc bằng \qty{2,5}{\micro\meter} ($\PM$), là một trong những mối đe dọa sức khỏe cộng đồng nghiêm trọng nhất tại thủ đô Bắc Kinh và khu vực Đồng bằng Bắc Trung Quốc. Với kích thước siêu nhỏ, hạt $\PM$ có khả năng xâm nhập sâu vào phế nang phổi và hệ tuần hoàn máu, làm gia tăng mạnh nguy cơ mắc các bệnh tim mạch, đột quỵ, viêm phổi tắc nghẽn mãn tính và ung thư phổi. Nghiên cứu nền tảng của Zhang và cộng sự \cite{zhang2017beijing} trên tạp chí \textit{Proceedings of the Royal Society A} chỉ ra rằng hơn 70\% biến thiên nồng độ $\PM$ tại Bắc Kinh bị chi phối phức tạp bởi hiện tượng nhiễu khí tượng (\textit{meteorological confounding}) như hướng gió (\code{wd}) và nhiệt độ điểm sương (\code{dewp}), kết hợp với địa hình lòng chảo bao bọc bởi dãy núi Yên Sơn (phía Bắc) và Thái Hàng (phía Tây), thường xuyên gây ra các đợt sương mù quang hóa nặng (\textit{Heavy Smog}) vượt xa ngưỡng nguy hại \ug{150}.
+
+Để chủ động ban hành cảnh báo sức khỏe sớm, điều tiết giao thông và kiểm soát phát thải công nghiệp, các cơ quan quản lý môi trường không chỉ cần dự báo ngắn hạn trong vài giờ tới mà còn cần dự báo chuỗi thời gian dài hạn từ 1 đến 8 ngày ($\HorizonSet$ giờ). Tuy nhiên, bài toán dự báo $\PM$ đa điểm đặt ra bốn thách thức khoa học cốt lõi: (i) tính phi tuyến và không dừng mạnh của chuỗi nồng độ khi chịu tác động đồng thời của nhiệt độ, áp suất, điểm sương, tốc độ và hướng gió; (ii) hiện tượng suy giảm độ chính xác nhanh chóng và chi phí tính toán tăng theo bậc hai khi kéo dài chân trời dự báo (LSTF); (iii) xu hướng ``làm phẳng đỉnh'' (\textit{peak under-estimation}) của các mô hình tối ưu thuần bằng hàm mất mát MSE, khiến hệ thống bỏ sót đúng những đợt ô nhiễm nguy hiểm nhất; và (iv) tính chất ``hộp đen'' (\textit{black-box}) của mạng nơ-ron sâu gây khó khăn cho việc thẩm định độ tin cậy vật lý.
+
+Xuất phát từ nhu cầu thực tiễn và giá trị học thuật đó, \ReportGroupName\ lựa chọn đề tài \textit{``\ReportTitleVI''} nhằm thiết kế một quy trình học sâu toàn diện, minh bạch, chống rò rỉ dữ liệu tuyệt đối và có khả năng kiểm chứng khoa học chặt chẽ.
+
+\phantomsection
+\section*{2. Lịch sử nghiên cứu vấn đề}
+\addcontentsline{toc}{section}{2. Lịch sử nghiên cứu vấn đề}
+
+\subsection*{2.1. Các hướng tiếp cận dự báo chuỗi thời gian đa biến và ô nhiễm không khí}
+
+Lịch sử nghiên cứu dự báo chất lượng không khí đã trải qua bốn thế hệ phương pháp chính. Thế hệ thứ nhất gồm các mô hình hóa--lý vận chuyển khí quyển (Chemical Transport Models -- CTM) như WRF-Chem \cite{grell2005wrf} và CMAQ \cite{byun2006cmaq}, mô phỏng trực tiếp phương trình khuếch tán vật lý nhưng đòi hỏi chi phí siêu máy tính lớn và bộ kiểm kê phát thải rất khó cập nhật theo thời gian thực. Thế hệ thứ hai là các mô hình thống kê cổ điển như ARIMA, SARIMA và VAR \cite{box2015time}; dù có nền tảng toán học tường minh, các mô hình tuyến tính dừng này dễ thất bại trước quan hệ phi tuyến phức tạp giữa nồng độ $\PM$ và biến khí tượng đa chiều.
+
+Thế hệ thứ ba đánh dấu sự chuyển dịch sang học máy và học sâu chuỗi thời gian. Các mạng nơ-ron hồi quy như LSTM \cite{hochreiter1997lstm} và GRU \cite{cho2014gru} được ứng dụng rộng rãi cho bài toán bụi mịn nhờ khả năng lưu giữ phụ thuộc thời gian qua các cổng nhớ; tiêu biểu như nghiên cứu về biến thiên chất lượng không khí Bắc Kinh của Zhang và cộng sự \cite{zhang2017beijing} đã chứng minh vai trò then chốt của việc tách lọc yếu tố khí tượng khi đánh giá xu thế $\PM$. Tuy nhiên, cấu trúc xử lý tuần tự của LSTM bộc lộ nhược điểm về tốc độ huấn luyện, khó khăn khi truyền đạo hàm qua chuỗi dài \cite{pascanu2013rnn} và dễ quá khớp khi số chiều biến đầu vào tăng cao.
+
+Thế hệ thứ tư — giai đoạn bùng nổ của các kiến trúc dự báo chuỗi thời gian dài hạn (LSTF) hiện đại — chứng kiến cuộc cạnh tranh học thuật sôi nổi giữa họ Transformer \cite{vaswani2017attention} cải tiến và họ phân rã tuyến tính. Zhou và cộng sự \cite{zhou2021informer} đề xuất \textbf{Informer} với cơ chế ProbSparse Self-Attention giảm độ phức tạp từ $\mathcal{O}(L^2)$ xuống $\mathcal{O}(L \log L)$, cơ chế chưng cất Self-Attention Distilling và bộ giải mã sinh một bước (Generative Style Decoder) nhằm hạn chế tích lũy sai số tự hồi quy. Đáp lại, Zeng và cộng sự \cite{zeng2023dlinear} đặt ra phản biện nổi tiếng (\textit{``Are Transformers Effective for Time Series Forecasting?''}) khi chứng minh một mô hình phân rã tuyến tính cực nhẹ như \textbf{DLinear} có thể vượt qua nhiều biến thể Transformer trên các bộ dữ liệu chuẩn nhờ bảo toàn trật tự thời gian và tránh quá khớp. Tiếp đó, Nie và cộng sự \cite{nie2023patchtst} giới thiệu \textbf{PatchTST} kết hợp hai tư tưởng đột phá là phân mảnh chuỗi (\textit{Patching}) để giữ ngữ cảnh cục bộ và xử lý độc lập kênh (\textit{Channel-Independence}) để ngăn trộn nhiễu sớm giữa các biến ngoại sinh. Việc đối sánh trực tiếp cả bốn kiến trúc đại diện — LSTM, DLinear, Informer và PatchTST — trên cùng một giao thức dữ liệu môi trường khắc nghiệt như $\PM$ Bắc Kinh do đó mang ý nghĩa thực nghiệm rất cao.
+
+\subsection*{2.2. Xu hướng kết hợp Deep Learning với Explainable AI (XAI) trong khí tượng}
+
+Song hành với cuộc đua tối ưu sai số dự báo, cộng đồng khoa học khí tượng và trí tuệ nhân tạo ứng dụng ngày càng coi trọng yêu cầu minh bạch hóa mô hình (Explainable AI -- XAI). Trong các hệ thống cảnh báo thiên tai và ô nhiễm không khí, một dự báo có MSE thấp nhưng không giải thích được cơ chế nguyên nhân sẽ khó thuyết phục chuyên gia khí tượng tin cậy khi xảy ra tình huống cực đoan. Hai hướng tiếp cận XAI nổi bật cho dữ liệu chuỗi thời gian đa biến bao gồm: (1) \textbf{SHAP} \cite{lundberg2017shap} dựa trên giá trị Shapley của lý thuyết trò chơi hợp tác để định lượng tầm quan trọng toàn cục (\textit{Global Feature Importance}) của từng đặc trưng; và (2) \textbf{Integrated Gradients -- IG} \cite{sundararajan2017ig} dựa trên đạo hàm tích phân dọc đường thẳng từ điểm cơ sở đến đầu vào thực tế, thỏa mãn tiên đề Bảo toàn (\textit{Completeness}) và Bất biến cài đặt (\textit{Implementation Invariance}), đặc biệt phù hợp để giải phẫu quy gán cục bộ theo từng bước giờ trong quá khứ tại các sự kiện Smog Spikes.
+
+\phantomsection
+\section*{3. Mục đích và nhiệm vụ nghiên cứu}
+\addcontentsline{toc}{section}{3. Mục đích và nhiệm vụ nghiên cứu}
+
+\subsection*{3.1. Mục đích tổng quát}
+Mục đích tổng quát của đề tài là xây dựng, tối ưu hóa và thẩm định một hệ thống dự báo nồng độ bụi mịn $\PM$ đa điểm dài hạn (từ 24 đến 192 giờ) đạt độ chính xác cao, nắm bắt tốt các đỉnh ô nhiễm nghiêm trọng (Smog Spikes), đảm bảo tuyệt đối tính tái lập và chống rò rỉ dữ liệu, đồng thời cung cấp lớp giải thích khoa học bằng XAI và triển khai ứng dụng web trực quan hóa sản xuất phục vụ người dùng cuối.
+
+\subsection*{3.2. Nhiệm vụ nghiên cứu cụ thể}
+\begin{enumerate}
+  \item \textbf{Nhiệm vụ 1 (Tiền xử lý \& Chống rò rỉ dữ liệu — WP01):} Khám phá dữ liệu 12 trạm UCI PRSA Bắc Kinh; xây dựng pipeline làm sạch nhân quả, mã hóa đặc trưng khí tượng/chu kỳ thời gian ($D = 31$), phân chia tuyến tính theo thời gian thành 4 tập và chuẩn hóa Train-only \code{StandardScaler} kết hợp Sliding Window nội trạm ($L = 96$).
+  \item \textbf{Nhiệm vụ 2 (Triển khai Baseline \& Tối ưu SOTA — WP02 \& WP03):} Triển khai chuẩn hướng đối tượng 2 mô hình Baseline (LSTM, DLinear) và 2 mô hình SOTA (Informer với ProbSparse Attention \& Generative Decoder, PatchTST với Patching \& Channel-Independence) theo chung hợp đồng tensor $[B, 96, D] \to [B, H, 1]$; xây dựng pipeline huấn luyện tập trung tích hợp \code{PeakShapeLoss}, chọn lọc \code{balanced\_dev} và tự động hóa 3 hạt giống $\SeedSet$.
+  \item \textbf{Nhiệm vụ 3 (Tinh chỉnh cục bộ từng trạm — T0304):} Triển khai và đối chứng 4 chiến lược Fine-tuning (\code{head\_only}, \code{discriminative\_lr}, \code{gradual\_unfreeze}, \code{lora\_l2sp}) từ mô hình tiền huấn luyện toàn cục sang từng trạm riêng biệt trong 12 trạm quan trắc mà không gây rò rỉ tập Test.
+  \item \textbf{Nhiệm vụ 4 (Nghiên cứu cắt giảm — T0601):} Thực hiện hệ thống Ablation Studies kiểm chứng tác động của biến ngoại sinh khí tượng (Đa biến so với Đơn biến), độ bền vững qua 4 chân trời dự báo ($\HorizonSet$) và hiệu quả độ phức tạp của ProbSparse Self-Attention trên Informer.
+  \item \textbf{Nhiệm vụ 5 (Giải thích mô hình \& Triển khai hệ thống — WP04 \& WP05):} Tích hợp SHAP và Integrated Gradients để định lượng đóng góp của các yếu tố khí tượng (đặc biệt \code{dewp}, \code{pres} và \code{wd}) tại đỉnh ô nhiễm; xuất 68 mô hình sang ONNX và phát triển ứng dụng \textit{Beijing $\PM$ Atmospheric Observatory} (FastAPI Torch-Free, React 19, Apache ECharts 5, Multi-stage Docker) triển khai thực tế trên VPS.
+\end{enumerate}
+
+\phantomsection
+\section*{4. Đối tượng và phạm vi nghiên cứu}
+\addcontentsline{toc}{section}{4. Đối tượng và phạm vi nghiên cứu}
+
+\subsection*{4.1. Đối tượng nghiên cứu}
+Đối tượng nghiên cứu của đề tài là chuỗi thời gian đa biến nồng độ bụi mịn $\PM$ cùng các biến chất ô nhiễm đồng phát thải ($\PMten, \SOtwo, \NOtwo, \text{CO}, \Othree$) và các thông số khí tượng (nhiệt độ \code{temp}, áp suất \code{pres}, điểm sương \code{dewp}, lượng mưa \code{rain}, tốc độ gió \code{wspm} và hướng gió \code{wd}) kết hợp với bốn kiến trúc học sâu (LSTM, DLinear, Informer, PatchTST), kỹ thuật tối ưu bắt đỉnh/tinh chỉnh cục bộ và các phương pháp giải thích mô hình hậu nghiệm (SHAP, Integrated Gradients).
+
+\subsection*{4.2. Phạm vi nghiên cứu}
+\begin{itemize}
+  \item \textbf{Phạm vi không gian và dữ liệu thực nghiệm (chuẩn hóa từ Proposal):} Bộ dữ liệu chuẩn UCI Machine Learning Repository (ID 501) — \textit{Beijing Multi-Site Air Quality} (PRSA) \cite{chen2017beijing} gồm đúng 12 trạm quan trắc thực nghiệm (\textit{Aotizhongxin, Changping, Dingling, Dongsi, Guanyuan, Gucheng, Huairou, Nongzhanguan, Shunyi, Tiantan, Wanliu, Wanshouxigong}), mỗi trạm có đúng 35.064 bản ghi theo giờ (tổng 420.768 bản ghi). Con số 36 trạm không khí / 15 trạm khí tượng được đề cập ở giai đoạn đề cương xuất phát từ bài báo gốc của Zhang và cộng sự \cite{zhang2017beijing} mang tính ngữ cảnh lý thuyết, trong khi tệp dữ liệu công bố chính thức trên UCI ID 501 có quy mô thực nghiệm chính xác là $12 \times 35.064 = 420.768$ dòng.
+  \item \textbf{Phạm vi thời gian:} Giai đoạn 01/03/2013 đến 28/02/2017 (4 năm liên tục), được chia tuần tự theo thời gian không xáo trộn thành 4 phân vùng khớp chu kỳ mùa vụ: Train (03/2013--12/2015), Train-Dev (01/2016--04/2016, mùa Đông--Xuân), Dev (05/2016--08/2016, mùa Hè) và Test (09/2016--02/2017, bao trọn mùa Đông ô nhiễm cao điểm).
+  \item \textbf{Phạm vi cấu hình bài toán:} Cửa sổ lịch sử cố định $L = 96$ giờ (4 ngày); 4 chân trời dự báo $\HorizonSet$ giờ (từ 1 đến 8 ngày); không gian đặc trưng mở rộng đầy đủ theo lược đồ UCI ID 501 gồm $D = 31$ đặc trưng đa biến và $D = 1$ đơn biến; 3 hạt giống ngẫu nhiên độc lập $\SeedSet$.
+\end{itemize}
+
+\phantomsection
+\section*{5. Phương pháp nghiên cứu và Câu hỏi khoa học}
+\addcontentsline{toc}{section}{5. Phương pháp nghiên cứu và Câu hỏi khoa học}
+
+Đề tài kết hợp chặt chẽ giữa nghiên cứu lý thuyết (phân tích cơ chế toán học của các mô hình chuỗi thời gian và XAI), kỹ nghệ phần mềm chuẩn hóa (kiến trúc phân tầng C4, lập trình hướng đối tượng 100\%, tách biệt cấu hình \textit{Config Decoupling}, kiểm thử tự động \code{pytest} và Smoke Test) và phương pháp thực nghiệm định lượng có đối chứng (\textit{Controlled Empirical Evaluation \& Ablation Studies}) theo nguyên tắc \textbf{Evidence-First} (mọi nhận định đều dựa trên nhật ký thực thi, số liệu đa seed $\text{mean} \pm \text{std}$ và kiểm định không rò rỉ dữ liệu).
+
+Bám sát 3 Câu hỏi Nghiên cứu cốt lõi (RQ1, RQ2, RQ3) đã đăng ký trong Proposal và hạng mục thực nghiệm mở rộng về tinh chỉnh cục bộ từng trạm, nhóm thiết lập Ma trận Thực nghiệm \& Câu hỏi Khoa học liên kết từ Giả thuyết $\to$ Đối chứng $\to$ Độ đo $\to$ Tiêu chí kết luận tại \cref{tab:intro-rq-matrix}.
+
+\begin{table}[htbp]
+\centering
+\caption{Ma trận Câu hỏi nghiên cứu (RQ1--RQ3), giả thuyết khoa học, thiết kế đối chứng và tiêu chí kết luận.}
+\label{tab:intro-rq-matrix}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}L{1.8cm} L{4.2cm} L{3.3cm} L{2.6cm} Y@{}}
+\toprule
+\textbf{Mã RQ} & \textbf{Câu hỏi nghiên cứu \& Giả thuyết} & \textbf{Đối chứng thực nghiệm} & \textbf{Độ đo chính} & \textbf{Tiêu chí kết luận} \\
+\midrule
+\textbf{RQ1}\newline(Tác động khí tượng) & Tích hợp đa biến khí tượng cùng lịch sử $\PM$ có cải thiện độ chính xác so với chuỗi $\PM$ đơn biến không?\newline\textit{H1:} Bổ sung 30 đặc trưng ngoại sinh \& 16 hướng gió giúp giảm sai số dự báo. & Ablation 1 ($H=24$): Đa biến ($D=31$) vs. Đơn biến ($D=1$) trên cả 4 kiến trúc qua 3 seeds $\SeedSet$. & Test MSE, MAE (Z-score, $\text{mean}\pm\text{std}$), $\Delta\text{MSE}$ (\%), $\Delta\text{MAE}$ (\%). & $\Delta\text{MSE} < 0$ và/hoặc $\Delta\text{MAE} < 0$ nhất quán qua 3 seeds; phân tách rõ kiến trúc hưởng lợi với kiến trúc bị nhiễu chéo kênh. \\
+\midrule
+\textbf{RQ2}\newline(Tối ưu LSTF \& SOTA) & ProbSparse Attention, Distilling và Generative Decoder của Informer cải thiện sai số, tốc độ và VRAM thế nào qua $\HorizonSet$ so với Baseline và PatchTST?\newline\textit{H2:} ProbSparse giảm mạnh VRAM mà không giảm độ chính xác; các kiến trúc có sự đánh đổi rõ theo $H$. & Ablation 2 (4 mô hình $\times$ 4 chân trời) và Ablation 3 (Informer ProbSparse vs. Full Attention tại $H=96, 192$). & Test MSE, RMSE, MAE, SpikeMAE (\ugm), PeakCap (\%), AQI-4, Peak VRAM (MB), thời gian (s). & Xác định rõ vai trò từng kiến trúc theo MSE vs. MAE/PeakCap/AQI-4; ProbSparse tiết kiệm $\ge 9\%$ VRAM với RMSE tương đương hoặc thấp hơn Full Attention. \\
+\midrule
+\textbf{RQ3}\newline(XAI \& Error Analysis) & SHAP và Integrated Gradients thể hiện sự đóng góp của biến khí tượng (đặc biệt \code{dewp} và \code{wd}) như thế nào tại Smog Spikes?\newline\textit{H3:} Tầm quan trọng cục bộ của khí tượng tăng mạnh tại đỉnh $\ge \ug{150}$ và giúp mô hình đa biến giảm sai số đỉnh. & SHAP Global ($D=31$), IG (Cohort A: 30 Spike vs. 30 Normal), đối chứng MAE/RMSE trên Cohort B (WP04: 1.021 và v3: 1.906 cửa sổ đỉnh). & $\MeanOp(|\text{SHAP}|)$, $|\text{IG}|$, sai số hội tụ $\delta_{\text{Riemann}}$, MAE/RMSE vùng đỉnh. & Định lượng rõ xếp hạng toàn cục/cục bộ, $\delta_{\text{Riemann}} \to 0$, và chứng minh tỷ trọng tăng vọt của \code{dewp}, \code{pres} và trường gió tại đỉnh ô nhiễm. \\
+\midrule
+\textbf{Mở rộng}\newline(Station Fine-Tuning) & Tinh chỉnh cục bộ theo từng trạm từ mô hình toàn cục có giúp thích nghi tốt hơn với đặc thù vi khí hậu 12 trạm Bắc Kinh không?\newline\textit{H4:} Fine-tuning có kiểm soát trên \code{balanced\_dev} cải thiện Test MSE/MAE trên đa số trạm. & Zero-shot (Trước FT) vs. Fine-tuned (Sau FT) trên 12 trạm qua $H \in \{24..192\}$; Benchmark 4 chiến lược Cách B. & Test MSE/MAE Trước--Sau, $\Delta\text{MSE}$ (\%), số trạm cải thiện ($k/12$). & Đạt $\ge 50\%$ số trạm cải thiện ở các chân trời mục tiêu; chứng minh \code{gradual\_unfreeze} vượt trội đóng băng cứng ở chân trời trung--dài. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\phantomsection
+\section*{6. Những đóng góp mới của đề tài}
+\addcontentsline{toc}{section}{6. Những đóng góp mới của đề tài}
+
+\begin{enumerate}
+  \item \textbf{Quy trình tiền xử lý và đánh giá chuẩn khoa học chống rò rỉ tuyệt đối:} Thiết lập chuẩn mực xử lý dữ liệu đa điểm 12 trạm với phân tách nhân quả 4 phân vùng thời gian, bộ chuẩn hóa Train-only \code{StandardScaler} ($D=31$), đánh giá song song trên thang Z-score lẫn đơn vị vật lý (\ugm) cùng cơ chế chọn checkpoint cân bằng mùa Đông--Hè (\code{balanced\_dev}).
+  \item \textbf{Tối ưu hóa bắt đỉnh ô nhiễm và tinh chỉnh cục bộ 4 chiến lược:} Đề xuất và kiểm chứng hàm mất mát \code{PeakShapeLoss} kết hợp đánh giá đỉnh chuyên biệt (PeakCap, SpikeMAE, Heavy Smog F1, AQI-4); vá triệt để lỗi mở khóa nhầm lớp Attention trên Informer và triển khai bộ 4 chiến lược Fine-tuning (gồm LoRA gộp ngược \code{strict=True} + L2-SP và Gradual Unfreezing) cải thiện hiệu năng tới 12/12 trạm ở các chân trời dài.
+  \item \textbf{Bằng chứng thực nghiệm đa hạt giống (3 seeds) và giải thích vật lý XAI:} Làm sáng tỏ bản chất đánh đổi giữa kiến trúc phân rã tuyến tính (DLinear — tối ưu MSE và siêu tiết kiệm VRAM) với Transformer phân mảnh độc lập kênh (PatchTST — dẫn đầu MAE, bắt đỉnh và phân loại 4 mức AQI), đồng thời kết nối định lượng kết quả với cơ chế khí tượng địa hình Bắc Kinh qua SHAP và Integrated Gradients.
+  \item \textbf{Kiến trúc phần mềm OOP chuẩn sản phẩm và triển khai Torch-Free ONNX:} Hoàn thiện mã nguồn theo kiến trúc phân tầng C4, tách biệt cấu hình qua YAML, bộ kiểm thử tự động 138/138 \code{pytest} pass cùng Smoke Test 6 bước (77,08 giây trên CPU), chuyển đổi 68 mô hình sang ONNX (\code{opset=17}) và vận hành thực tế \textit{Beijing $\PM$ Atmospheric Observatory} (FastAPI + React 19 + Apache ECharts 5 + Multi-stage Docker) trong giới hạn RAM dưới 240\,MiB trên VPS production.
+\end{enumerate}
+
+\phantomsection
+\section*{7. Cấu trúc của báo cáo}
+\addcontentsline{toc}{section}{7. Cấu trúc của báo cáo}
+
+Ngoài Phần đầu, Phần Mở đầu, Kết luận, Tài liệu tham khảo và các Phụ lục A--D, nội dung chính của báo cáo được tổ chức thành 5 chương:
+\begin{itemize}
+  \item \textbf{\cref{ch:theory} — Cơ sở lý thuyết và công nghệ nền tảng:} Trình bày bản chất bài toán dự báo $\PM$ đa biến, nền tảng toán học của 4 kiến trúc học sâu (LSTM, DLinear, Informer, PatchTST), cơ sở lý thuyết XAI (SHAP, Integrated Gradients) và hệ thống độ đo đánh giá hai thang đo.
+  \item \textbf{\cref{ch:data} — Dữ liệu và quy trình tiền xử lý chống rò rỉ dữ liệu:} Phân tích khám phá bộ dữ liệu UCI PRSA 12 trạm Bắc Kinh, quy trình nội suy nhân quả, mã hóa biến khí tượng/chu kỳ, chiến lược chia tập tuyến tính và bộ sinh cửa sổ trượt Sliding Window.
+  \item \textbf{\cref{ch:architecture} — Kiến trúc hệ thống, mô hình dự báo và quy trình MLOps:} Mô tả kiến trúc tổng thể theo mô hình C4, thiết kế hướng đối tượng và hợp đồng dữ liệu, tối ưu hóa mô hình SOTA cùng hàm mất mát bắt đỉnh, phân hệ XAI, ứng dụng \textit{Beijing $\PM$ Atmospheric Observatory} (ONNX/Docker/VPS) và quản trị MLOps.
+  \item \textbf{\cref{ch:experiments} — Thiết kế thực nghiệm và đánh giá kết quả:} Chi tiết hóa thiết lập thực nghiệm 3 seeds và giải trình điều chỉnh từ Proposal, phân tích bảng đối sánh Baseline--SOTA qua 4 chân trời, tinh chỉnh cục bộ 12 trạm, kết quả Ablation Studies, phân tích XAI và kiểm tải VPS production.
+  \item \textbf{\cref{ch:discussion} — Thảo luận, hạn chế và hướng phát triển:} Liên kết kết quả định lượng với cơ chế vật lý khí tượng, phân tích sai số chuyển pha, nhìn nhận trung thực các hạn chế hiện tại và đề xuất lộ trình mở rộng bằng GNN, NWP và triển khai biên.
+\end{itemize}
+\clearpage

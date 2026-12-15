@@ -1,0 +1,65 @@
+% ==============================================================================
+% frontmatter/cover_main.tex — TRANG BÌA CHÍNH (SỬ DỤNG MACRO TỪ metadata.tex)
+% ==============================================================================
+\begin{titlepage}
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[line width=1.6pt, color=NavyPrimary]
+    ($(current page.north west)+(2.2cm,-1.8cm)$) rectangle
+    ($(current page.south east)+(-1.6cm,1.8cm)$);
+  \draw[line width=0.5pt, color=NavyPrimary]
+    ($(current page.north west)+(2.38cm,-1.98cm)$) rectangle
+    ($(current page.south east)+(-1.78cm,1.98cm)$);
+\end{tikzpicture}
+
+\centering
+\vspace*{0.2cm}
+{\large \textbf{\ReportMinistry}}\\[3pt]
+{\Large \textbf{\color{NavyPrimary}\ReportUniversity}}\\[3pt]
+{\large \textbf{\ReportFaculty}}\\[5pt]
+{\color{NavyPrimary}\rule{6cm}{0.8pt}}
+
+\vspace{1.2cm}
+{\Large \textbf{\color{NavyPrimary}\ReportReportType}}\\[6pt]
+{\large \ReportCourse}\\[3pt]
+{\normalsize \ReportCourseCode}
+
+\vspace{1.0cm}
+\begin{tcolorbox}[
+  colback=LightTint,
+  colframe=NavyPrimary,
+  boxrule=0.8pt,
+  arc=3pt,
+  left=10pt, right=10pt, top=10pt, bottom=10pt,
+  width=0.92\textwidth
+]
+\centering
+{\large \bfseries \color{NavyPrimary} \ReportTitleVI \par}
+\vspace{6pt}
+{\footnotesize \itshape \color{SlateGray} \ReportTitleEN \par}
+\end{tcolorbox}
+
+\vspace{1.0cm}
+\begin{flushleft}
+\hspace{0.4cm}
+\begin{minipage}{0.92\textwidth}
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{@{}L{3.2cm} L{10.6cm}@{}}
+\textbf{Mã đề tài:} & \code{\ReportProjectCode} \\
+\textbf{Nhóm thực hiện:} & \ReportGroupName \\
+\textbf{Thành viên:} & \MemberOneName \\
+ & \MemberTwoName \\
+ & \MemberThreeName \\
+ & \MemberFourName \\
+\ifShowFifthMember
+ & \MemberFiveName \\
+\fi
+\end{tabular}
+\end{minipage}
+\end{flushleft}
+
+\vfill
+{\normalsize \ReportSemester}\\[3pt]
+{\normalsize \textbf{\ReportCity, \ReportDate}}
+\vspace*{0.2cm}
+\end{titlepage}

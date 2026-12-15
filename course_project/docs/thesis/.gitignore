@@ -1,0 +1,32 @@
+# Tệp tạm sinh ra trong quá trình biên dịch LuaLaTeX / Biber / latexmk
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.idx
+*.ilg
+*.ind
+*.lof
+*.log
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+*.xdv
+*-SAVE-ERROR
+
+# Cache Python & hệ điều hành
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+
+# Luôn giữ lại bản PDF hoàn chỉnh và toàn bộ ảnh/mã nguồn báo cáo
+!main.pdf
+!figures/**/*.png
