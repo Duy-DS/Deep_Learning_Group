@@ -7,7 +7,7 @@ Thư mục này chứa toàn bộ mã nguồn LaTeX mô-đun **tự đóng gói 
 - `metadata.tex`: **Tệp duy nhất cần chỉnh sửa** để điền tên Trường/Khoa, Mã lớp, Giảng viên hướng dẫn, Họ tên/MSSV/tỷ lệ `%` đóng góp của từng thành viên và khai báo công cụ AI.
 - `main.tex`, `preamble.tex`, `macros.tex`, `latexmkrc`: Khung dàn trang, cấu hình gói, macro toán học và quy tắc biên dịch tự động.
 - `references.bib`: 47 tài liệu tham khảo chuẩn BibLaTeX/Biber (khớp 100% với các `\cite{}` trong văn bản).
-- `frontmatter/`: Trang bìa chính/phụ, bảng phân công, cam đoan trung thực học thuật, danh mục từ viết tắt/ký hiệu, tóm tắt và Phần Mở đầu.
+- `frontmatter/`: Trang bìa, bảng phân công, cam đoan trung thực học thuật, danh mục từ viết tắt/ký hiệu, tóm tắt và Phần Mở đầu.
 - `chapters/`: Chương 1–5 và Kết luận.
 - `appendices/`: Phụ lục A (cấu hình YAML), B (mã nguồn OOP), C (bảng chi tiết 3 seeds & 12 trạm + Smoke Test), D (Docker, REST API, VPS & ảnh chụp 4 tab Observatory).
 - `tables/`: 11 bảng `.tex` chuẩn `booktabs` + `siunitx` sinh tự động từ CSV/JSON gốc.
@@ -31,4 +31,4 @@ latexmk
 python scripts/audit_parity.py
 ```
 
-> **Biên dịch trên máy khác hoặc Overleaf:** Do toàn bộ 23 ảnh PNG và 11 bảng `.tex` đã được đóng gói sẵn bên trong `course_project/docs/thesis/`, chỉ cần chạy `latexmk` (hoặc nén thư mục `thesis/` tải lên Overleaf và chọn trình biên dịch **LuaLaTeX**) là tạo ra đúng `main.pdf` (100 trang A4). Hai kịch bản trong `scripts/` chỉ cần chạy lại khi có thay đổi số liệu CSV/JSON gốc trong `course_project/model_v3/`.
+> **Biên dịch trên máy khác hoặc Overleaf:** Do toàn bộ 23 ảnh PNG và 11 bảng `.tex` đã được đóng gói sẵn bên trong `course_project/docs/thesis/`, chỉ cần chạy `latexmk` (hoặc nén thư mục `thesis/` tải lên Overleaf và chọn trình biên dịch **LuaLaTeX**) là tạo ra đúng `main.pdf` (99 trang A4). Hai kịch bản trong `scripts/` chỉ cần chạy lại khi có thay đổi số liệu CSV/JSON gốc trong `course_project/model_v3/`.
