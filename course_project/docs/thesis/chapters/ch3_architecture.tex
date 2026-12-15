@@ -1,0 +1,236 @@
+% ==============================================================================
+% chapters/ch3_architecture.tex — CHƯƠNG 3: KIẾN TRÚC HỆ THỐNG VÀ QUY TRÌNH MLOPS
+% ==============================================================================
+\chapter{KIẾN TRÚC HỆ THỐNG, MÔ HÌNH DỰ BÁO VÀ QUY TRÌNH MLOPS}
+\label{ch:architecture}
+
+\section{Kiến trúc tổng thể hệ thống theo tư duy phân tầng (Top-Down C4 Model)}
+\label{sec:ch3-c4}
+
+Để các thành viên \ReportGroupName\ phát triển song song 6 gói công việc mà không phát sinh xung đột giao diện hay rò rỉ dữ liệu, hệ thống \code{\ReportProjectCode} được thiết kế theo mô hình kiến trúc phân tầng từ trên xuống \textbf{C4 Model} (\textit{Context -- Containers -- Components -- Code}), minh họa tại \cref{fig:ch3-c4}:
+
+\begin{itemize}
+  \item \textbf{Cấp độ 1 — Ngữ cảnh hệ thống (System Context):} Hệ thống tiếp nhận dữ liệu quan trắc từ bộ UCI PRSA (12 trạm Bắc Kinh) hoặc tệp CSV người dùng tải lên; thực thi toàn tuyến tiền xử lý, dự báo đa chân trời (24h--192h) và giải thích XAI; phục vụ nhà nghiên cứu học sâu (đánh giá 3 seeds, Ablation, XAI) và chuyên viên môi trường (tra cứu bản đồ gió, quỹ đạo dự báo và cảnh báo Heavy Smog qua ứng dụng web trực tuyến).
+  \item \textbf{Cấp độ 2 — Các khối chức năng độc lập (Containers):} Hệ thống phân rã thành 4 phân hệ tuyến tính kết nối qua hợp đồng dữ liệu chặt chẽ, đặt giữa 2 lớp xuyên suốt: (1) Tiền xử lý dữ liệu (WP01 -- \code{src/data\_pipeline/}); (2) Mô hình hóa, Huấn luyện \& Tinh chỉnh (WP02 \& WP03 -- \code{src/models/}, \code{training\_loop.py}, \code{fine\_tune.py}); (3) Đánh giá, Cắt giảm \& Giải thích (WP04 \& WP06 -- \code{utils\_metrics.py}, \code{src/evaluation/}, \code{run\_ablation.py}, \code{src/xai/}); và (4) Ứng dụng \textit{Beijing $\PM$ Atmospheric Observatory} \& Đóng gói (WP05 -- FastAPI Torch-Free, ONNX Runtime, React 19 + Apache ECharts 5, Multi-stage Docker).
+  \item \textbf{Cấp độ 3 — Thành phần bên trong (Components):} Mỗi mô-đun đảm nhận trách nhiệm đơn nhất (\textit{Single Responsibility Principle}): \code{scripts/download\_data.py} xác thực 12 tệp thô; \code{preprocess.py} và \code{dataset.py} đảm bảo phân tách nhân quả; \code{src/models/{lstm,dlinear,informer,patchtst}.py} cài đặt 4 kiến trúc; \code{src/training/finetune\_strategies.py} quản lý 4 chiến lược tinh chỉnh; \code{trajectory\_and\_confusion.py} chấm điểm quỹ đạo vật lý và AQI-4; \code{shap\_explainer.py}, \code{ig\_explainer.py}, \code{error\_analysis.py} thực thi XAI; và \code{scripts/prepare\_observatory\_assets.py} biên dịch 68 mô hình ONNX kèm kiểm định SHA-256.
+  \item \textbf{Cấp độ 4 — Cấu trúc mã nguồn và tự động hóa (Code \& Automation):} Mọi kịch bản thực thi cục bộ lẫn GPU đám mây (Google Colab, Kaggle) đọc siêu tham số từ \code{configs/default.yaml}, kèm \code{configs/smoke\_test.yaml} cách ly đầu ra vào \code{outputs\_test/} và \code{mlruns\_test/}.
+\end{itemize}
+
+\input{figures/fig_ch3_c4}
+
+% ==============================================================================
+\section{Thiết kế hướng đối tượng và chuẩn hóa hợp đồng dữ liệu}
+\label{sec:ch3-oop}
+
+Toàn bộ mã nguồn trong \code{src/} tuân thủ thiết kế hướng đối tượng (OOP) kết hợp kiểm tra hợp đồng dữ liệu (\textit{Data \& Tensor Contracts}) ở mọi biên giao tiếp (\cref{tab:ch3-oop-contracts}), cho phép thay thế linh hoạt bất kỳ mô hình nào trong vòng lặp huấn luyện, tinh chỉnh, Ablation, XAI hay suy luận ONNX mà không cần viết lại logic đặc thù.
+
+\begin{table}[htbp]
+\centering
+\caption{Ánh xạ hợp đồng kiến trúc hướng đối tượng và kiểm soát toàn vẹn dữ liệu trong mã nguồn.}
+\label{tab:ch3-oop-contracts}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\textwidth}{@{}L{3.5cm} L{3.6cm} Y@{}}
+\toprule
+\textbf{Lớp / Hợp đồng OOP} & \textbf{Vị trí mã nguồn} & \textbf{Vai trò thiết kế \& Ràng buộc giao diện} \\
+\midrule
+\code{BaseTimeSeriesModel} & \code{src/models/{lstm,dlinear,informer,patchtst}.py} & Lớp cơ sở trừu tượng quy định hợp đồng $\Xmat \in \R^{B\times 96\times D} \to \Yhat \in \R^{B\times H\times 1}$ (\code{float32}) cho mọi $\HorizonSet$ và $D \in \{1,31\}$; kiểm tra chiều và đếm tham số. \\
+\code{ExperimentMetricsContract} \& \code{MetricsCalculator} & \code{utils\_metrics.py} & Schema Pydantic v2 chuẩn hóa kết quả đa seed (\code{mse\_mean}, \code{mse\_std}, \code{mae\_mean}, \code{checkpoint\_path}); bổ sung chẩn đoán đỉnh vật lý mà không ghi đè metric Z-score chuẩn. \\
+\code{TrainingPipeline} \& \code{PeakShapeLoss} & \code{training\_loop.py} & Điều phối vòng đời Global Pre-training: nạp dữ liệu WP01, xác thực scaler, cố định 4 nguồn ngẫu nhiên + \code{cudnn.deterministic}, chạy AMP \cite{micikevicius2018amp}, Early Stopping và lưu checkpoint hậu tố \code{\_seed{s}}. \\
+\code{FineTuneStrategyConfigurator}, \code{LoRAAdapterManager}, \code{L2SPRegularizer} & \code{src/training/} \code{finetune\_strategies.py} & Tách biệt 4 chiến lược tinh chỉnh (\code{head\_only}, \code{discriminative\_lr}, \code{gradual\_unfreeze}, \code{lora\_l2sp}); hỗ trợ \code{merge\_and\_unload} bảo toàn tương thích \code{strict=True}. \\
+\code{ModelInferenceRunner}, \code{ConfusionMatrixEvaluator} & \code{src/evaluation/} \code{trajectory\_and\_confusion.py} & Đánh giá suy luận vật lý trên 50.700 cửa sổ Test tại 6h, 12h, 24h; chống chuẩn hóa kép; tính ma trận nhầm lẫn Heavy Smog và AQI-4. \\
+\code{SHAPExplainer}, \code{IGExplainer}, \code{LogicalFeatureMapper} & \code{src/xai/} & Bọc \code{\_HorizonModel}, chuẩn hóa tensor quy gán $[N, 96, 31]$, chỉ lấy mẫu nền từ Train và gộp 31 cột về 14 biến vật lý. \\
+\code{MLflowRunLogger}, \code{ExperimentBackupManager} & \code{src/utils/exp\_backup.py}, \code{scripts/restore\_backup.py} & Ghi log cục bộ vào \code{mlruns/}, xuất bảng CSV, nén sao lưu chống thất thoát GPU đám mây và khôi phục an toàn (chống Zip Slip). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Song song chuẩn OOP, dự án khóa chặt tính tái lập đa tầng: hàm \code{set\_seed()} cố định đồng thời \code{random}, \code{numpy}, \code{torch}, \code{torch.cuda}, đặt \code{cudnn.deterministic = True}, \code{cudnn.benchmark = False} và truyền \code{torch.Generator().manual\_seed(seed)} cho \code{DataLoader} tập Train.
+
+% ==============================================================================
+\section{Xây dựng và tối ưu hóa các mô hình dự báo}
+\label{sec:ch3-models}
+
+\subsection{Cấu hình các mô hình cơ sở (LSTM, DLinear)}
+\label{subsec:ch3-baselines}
+
+Bên cạnh kịch bản khởi tạo WP02 độc lập (\code{train\_baseline.py}), trong bảng đối sánh chính thức bản v3 (\cref{ch:experiments}), cả LSTM và DLinear đều được huấn luyện trên cùng hạ tầng với hai mô hình SOTA: dữ liệu 12 trạm ($D=31$), Train-only \code{StandardScaler}, $L=96$, 3 seeds $\SeedSet$, \code{PeakShapeLoss}, AdamW \cite{loshchilov2019adamw} (\code{weight\_decay = 3e-2}), lịch học \code{StepwiseWarmupCosine} \cite{loshchilov2017sgdr} (warmup 15\%, \code{min\_lr\_ratio = 0,01}), cắt gradient \code{max\_grad\_norm = 1,0}, AMP \cite{micikevicius2018amp} và chọn checkpoint \code{balanced\_dev}.
+
+\paragraph{a) Cấu hình LSTMModel.}
+Lớp \code{LSTMModel} (\code{src/models/lstm.py}) xếp chồng hai tầng \code{nn.LSTM} (\code{hidden\_size=128}) nối lớp chiếu \code{nn.Linear(128 -> H)}. Trong đợt huấn luyện chốt \code{model\_v3}, dropout giữa hai tầng được nâng lên $0{,}35$ và tốc độ học hạ xuống $1{,}5 \times 10^{-4}$ (xác nhận trực tiếp từ nhật ký \code{model\_v3/outputs/logs/pretrain\_lstm\_*.csv}; lưu ý cấu hình mặc định trong nhánh cục bộ \code{configs/default.yaml} để $0{,}30$ và $3{,}0\times 10^{-4}$). Dù đã tăng điều chuẩn, LSTM vẫn đạt điểm chọn sớm nhất ở epoch 4--7 ($H=24$), epoch 3 ($H=48$) và epoch 2--3 ($H=96, 192$) rồi nhanh chóng quá khớp trên 31 kênh đầu vào.
+
+\paragraph{b) Cấu hình DLinearModel.}
+Lớp \code{DLinearModel} (\code{src/models/dlinear.py}) gồm \code{SeriesDecompositionBlock} ($k=25$), hai lớp \code{nn.Linear(96 -> H)} dùng chung cho mọi kênh và lớp chiếu kênh \code{nn.Linear(31 -> 1)} (thay bằng \code{nn.Identity} khi đơn biến). Do bài toán tối ưu gần lồi và chỉ có $4.688\text{--}37.280$ tham số, DLinear sử dụng tốc độ học cao nhất ($1{,}0\times 10^{-3}$), hội tụ dài và ổn định tới epoch 15--24 tại $H=24$ với phương sai đa seed cực nhỏ ($\text{std} = 0{,}0022$). \cref{tab:ch3-baseline-v3} tổng hợp chi phí và kết quả bản v3 của hai mô hình cơ sở.
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu hình, chi phí tính toán và kết quả thực nghiệm bản v3 của hai mô hình cơ sở ($D=31$, 3 seeds).}
+\label{tab:ch3-baseline-v3}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{4.8cm} Y Y@{}}
+\toprule
+\textbf{Thông số} & \textbf{LSTM} & \textbf{DLinear} \\
+\midrule
+Lớp mã nguồn & \code{LSTMModel} (\code{src/models/lstm.py}) & \code{DLinearModel} (\code{src/models/dlinear.py}) \\
+Kiến trúc & $2 \times \code{nn.LSTM}(128) \to \code{Linear}(128 \to H)$ & Phân rã ($k=25$) $\to 2 \times \code{Linear}(96 \to H) \to \code{Linear}(31 \to 1)$ \\
+Dropout / Tốc độ học (v3) & $0{,}35$ / $1{,}5 \times 10^{-4}$ (AdamW, $\text{wd}=3\times 10^{-2}$) & Không dùng / $1{,}0 \times 10^{-3}$ (AdamW, $\text{wd}=3\times 10^{-2}$) \\
+Khởi tạo trọng số & Xavier Uniform; bias cổng quên $= 1{,}0$ & Xavier Uniform; bias $= 0$ \\
+Số tham số ($H=24/48/96/192$) & $217.624$ / $220.720$ / $226.912$ / $239.296$ & $4.688$ / $9.344$ / $18.656$ / $37.280$ \\
+Peak VRAM, MB ($H=24\dots 192$) & $300{,}2$ / $300{,}3$ / $300{,}6$ / $301{,}0$ & $46{,}2$ / $47{,}8$ / $53{,}9$ / $66{,}2$ \\
+Thời gian TB, giây ($H=24\dots 192$) & $33{,}4$ / $24{,}9$ / $22{,}6$ / $24{,}1$ & $46{,}7$ / $43{,}9$ / $35{,}5$ / $41{,}8$ \\
+Epoch tốt nhất ($H=24\dots 192$) & $4\text{--}7$ / $3$ / $2$ / $2\text{--}3$ & $15\text{--}24$ / $12\text{--}21$ / $7\text{--}16$ / $5\text{--}24$ \\
+Test MSE Z-score ($H=24\dots 192$) & $1{,}2418$ / $1{,}3541$ / $1{,}4307$ / $1{,}5432$ & $0{,}8127$ / $1{,}1118$ / $1{,}3869$ / $1{,}4767$ \\
+Test RMSE vật lý, \ugm & $89{,}79$ / $93{,}90$ / $96{,}52$ / $100{,}23$ & $72{,}75$ / $85{,}09$ / $95{,}03$ / $98{,}06$ \\
+PeakCap / Range Ratio ($H=24$) & $70{,}01\%$ / $0{,}6209$ & $66{,}90\%$ / $0{,}3489$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Tối ưu hóa mô hình SOTA (Informer, PatchTST) và hàm mất mát bắt đỉnh}
+\label{subsec:ch3-sota-opt}
+
+Trong quá trình kiểm toán và tối ưu hóa hai mô hình SOTA trên 12 trạm Bắc Kinh, nhóm xử lý dứt điểm bốn nút thắt kỹ thuật cốt lõi:
+
+\paragraph{a) Gỡ xung đột chuẩn hóa kép và chọn lọc cân bằng mùa (\code{balanced\_dev}).}
+Thử nghiệm chẩn đoán cho thấy bọc \code{ResidualAnchorWrapper} và RevIN phía sau \code{StandardScaler} kéo phẳng biên độ dự báo đỉnh; do đó toàn bộ cấu hình chốt v3 tắt mặc định cả hai (\code{use\_residual\_anchor=False}, \code{use\_revin=False}). Bộ tối ưu AdamW phân tách (\code{weight\_decay=3e-2} không áp dụng lên bias, LayerNorm và Positional Embedding) được hiệu chỉnh riêng tốc độ học trong đợt chạy v3: PatchTST dùng $\text{lr}=2{,}0\times 10^{-4}$, $\text{dropout}=0{,}30$; Informer hạ về $\text{lr}=1{,}0\times 10^{-4}$, $\text{dropout}=0{,}25$ nhằm giảm phương sai đa seed. Đặc biệt, vì tập Dev rơi vào mùa Hè (phương sai $0{,}2619$) còn tập Test rơi vào mùa Đông, cơ chế \code{balanced\_dev} chọn checkpoint theo điểm trung bình chuẩn hóa phương sai 50/50 giữa \code{train\_dev} và \code{dev}:
+\begin{equation}
+  S_{\text{balanced}} = \frac{1}{2}\cdot\frac{\operatorname{MSE}_{\text{train\_dev}}}{\max(\operatorname{Var}_{\text{train\_dev}}, 10^{-6})} + \frac{1}{2}\cdot\frac{\operatorname{MSE}_{\text{dev}}}{\max(\operatorname{Var}_{\text{dev}}, 10^{-6})}.
+  \label{eq:ch3-balanced-dev}
+\end{equation}
+
+\paragraph{b) Thiết kế hàm mất mát bắt đỉnh \code{PeakShapeLoss}.}
+Hàm MSE thông thường đối xử bình đẳng mọi bước giờ nên hội tụ về kỳ vọng mượt mà và bỏ sót các đỉnh $\PM \ge \ug{150}$. Đề tài thiết kế \code{PeakShapeLoss} (\code{training\_loop.py}) kết hợp MSE có trọng số vượt ngưỡng đỉnh với sai số sai phân bậc nhất theo thời gian:
+\begin{align}
+  w_{b,t} &= \min\!\Bigl(1 + \alpha \cdot \ReLU(y_{b,t} - \tau_z),\; w_{\max}\Bigr), \label{eq:ch3-peak-weight} \\
+  \mathcal{L}_{\text{peak}}(\Yhat, \Ytrue) &= \frac{1}{BH}\sum_{b=1}^{B}\sum_{t=1}^{H} w_{b,t}(\yhat_{b,t} - y_{b,t})^2, \label{eq:ch3-peak-mse} \\
+  \mathcal{L}_{\text{slope}}(\Yhat, \Ytrue) &= \frac{1}{B(H-1)}\sum_{b=1}^{B}\sum_{t=1}^{H-1} \Bigl[(\yhat_{b,t+1} - \yhat_{b,t}) - (y_{b,t+1} - y_{b,t})\Bigr]^2, \label{eq:ch3-peak-slope} \\
+  \PeakLoss(\Yhat, \Ytrue) &= \mathcal{L}_{\text{peak}}(\Yhat, \Ytrue) + \lambda_{\text{slope}}\,\mathcal{L}_{\text{slope}}(\Yhat, \Ytrue), \label{eq:ch3-peakshape}
+\end{align}
+với các tham số hiệu chuẩn thuần trên phân phối tập Train: $\tau_z = 0{,}84$ ($\approx \ug{150}$), $\alpha = 0{,}15$, trần trọng số $w_{\max} = 3{,}0$ chống bùng nổ gradient tại ngoại lai cực đại, và $\lambda_{\text{slope}} = 0{,}05$. Quá trình validation, dừng sớm và chấm điểm Test vẫn sử dụng nguyên bản \code{nn.MSELoss()} không trọng số để đảm bảo công bằng tuyệt đối.
+
+\paragraph{c) Vá lỗi đóng băng Informer và 4 chiến lược Fine-tuning cục bộ (Cách B).}
+Kiểm toán \code{fine\_tune.py} phát hiện chuỗi khớp con \code{'projection'} khi đóng băng Informer đã vô tình mở khóa toàn bộ các lớp \code{query/key/value/out\_projection} trong Encoder Attention, gây quên thảm họa. Nhóm đã giới hạn chính xác về hai lớp đầu ra \code{'projection.0'} và \code{'projection.3'} (được bảo vệ bằng unit test), đồng nhất hàm mất mát tinh chỉnh \code{loss\_type = mse}, giảm \code{stride = 2} và \code{batch\_size = 64}, đồng thời xây dựng 4 chiến lược đối chứng trong \code{src/training/finetune\_strategies.py} chọn thắng cuộc hoàn toàn trên \code{balanced\_dev} (\cref{tab:ch3-ft-strategies}).
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh cấu hình và cơ chế của 4 chiến lược tinh chỉnh cục bộ theo trạm (Cách B).}
+\label{tab:ch3-ft-strategies}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\textwidth}{@{}L{2.7cm} L{4.2cm} L{3.6cm} Y@{}}
+\toprule
+\textbf{Chiến lược} & \textbf{Cơ chế cập nhật tham số} & \textbf{Siêu tham số chính} & \textbf{Ưu điểm \& bối cảnh phù hợp} \\
+\midrule
+\code{head\_only} & Đóng băng hoàn toàn Backbone; chỉ huấn luyện lớp chiếu đầu ra (\code{projection.0}, \code{projection.3}). & $\text{lr}=1{,}5\times 10^{-4}$, $\text{wd}=10^{-3}$, 15 epochs, patience 5. & Chống quá khớp tốt, nhanh, an toàn ở chân trời ngắn ($H=24$). \\
+\code{discriminative\_lr} \cite{howard2018ulmfit} & Mở khóa toàn bộ mạng với tốc độ học phân tầng: Backbone học chậm hơn $20\times$ so với Head. & $\text{head\_lr}=1{,}5\times 10^{-4}$, $\text{backbone\_lr}=7{,}5\times 10^{-6}$. & Điều chỉnh tinh vi biểu diễn cục bộ mà hạn chế phá vỡ trọng số tiền huấn luyện. \\
+\code{gradual\_unfreeze} \cite{howard2018ulmfit} & 2 pha: Pha 1 (4 epoch) chỉ huấn luyện Head; Pha 2 mở khóa tầng Encoder/LSTM trên cùng kèm LR phân tầng. & \code{stage1\_epochs=4}, \code{unfreeze\_top=1}, tỷ lệ LR $0{,}05$. & Ổn định Head trước khi thích nghi lớp sâu; hiệu quả nổi trội ở $H=48, 96, 192$. \\
+\code{lora\_l2sp} \cite{hu2022lora,li2018l2sp} & Chèn nhánh hạng thấp LoRA ($\mathbf{W}' = \mathbf{W} + \frac{\alpha}{r}\mathbf{B}\mathbf{A}$) vào Attention kết hợp phạt L2-SP neo mốc pretrain. & $r=4$, $\alpha=8{,}0$, $\text{dropout}=0{,}05$, $\lambda_{\text{L2-SP}}=10^{-3}$. & Rất ít tham số cập nhật; gộp ngược \code{merge\_to\_linear()} giữ nguyên \code{strict=True}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Xây dựng phân hệ giải thích mô hình XAI}
+\label{sec:ch3-xai}
+
+Phân hệ \code{src/xai/} đóng vai trò cầu nối hậu nghiệm giữa các mô hình kế thừa \code{BaseTimeSeriesModel} và tầng trực quan hóa thông qua lớp bọc \code{\_HorizonModel(nn.Module)} rút gọn đầu ra $[B, H, 1]$ về vô hướng $[B, 1]$ mà vẫn giữ nguyên đồ thị \code{autograd}.
+
+\begin{itemize}
+  \item \textbf{\code{SHAPExplainer} (\code{src/xai/shap\_explainer.py}):} Chuyển mô hình sang \code{.eval()}, trích tập mẫu nền thuần Train ($N_{\text{bg}}=100$, \code{bg\_stride=47}), dùng \code{shap.GradientExplainer} tính ma trận quy gán $[N, 96, 31]$, tổng hợp xếp hạng $\MeanOp(|\text{SHAP}|)$, xuất 4 biểu đồ và tệp \code{shap\_global\_importance.json}.
+  \item \textbf{\code{IGExplainer} (\code{src/xai/ig\_explainer.py}):} Bọc \code{captum.attr.IntegratedGradients} với điểm gốc $\Xmat' = \mathbf{0}_{96\times 31}$, $m=50$ bước Riemann và \code{return\_convergence\_delta=True} để xác minh $\delta_{\text{Riemann}}$. Hàm \code{extract\_spikes\_and\_normal\_windows()} phân tầng mẫu đỉnh ($\PM \ge \ug{150}$) đối chứng mẫu nền ($\le \ug{75}$), xuất 4 biểu đồ và \code{ig\_smog\_spikes\_attribution.json}.
+  \item \textbf{\code{LogicalFeatureMapper} (\code{src/xai/error\_analysis.py}):} Cộng gộp 16 cột \code{wd\_*} và 4 cột chu kỳ Sin/Cos về 14 biến vật lý hợp nhất nhằm khắc phục sự phân tán trọng số One-Hot khi so sánh đa mô hình. Để tuân thủ ràng buộc Torch-Free runtime trên máy chủ web, toàn bộ tệp JSON/PNG và ma trận tương tác \code{xai\_interactive.json} được đóng gói ngoại tuyến bởi \code{prepare\_observatory\_assets.py} và phục vụ qua \code{XAIRepository} (\cref{tab:ch3-xai-oop}).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Tóm tắt kiến trúc hướng đối tượng và hợp đồng dữ liệu của phân hệ giải thích XAI.}
+\label{tab:ch3-xai-oop}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{3.1cm} L{3.0cm} L{3.1cm} Y@{}}
+\toprule
+\textbf{Thành phần OOP} & \textbf{Tệp mã nguồn} & \textbf{Đầu vào $\to$ Đầu ra} & \textbf{Vai trò kiến trúc} \\
+\midrule
+\code{\_HorizonModel} & \code{shap\_explainer.py}, \code{ig\_explainer.py} & $[B,96,31] \to [B,1]$ & Trích bước dự báo mục tiêu bảo toàn đồ thị \code{autograd} cho SHAP/Captum. \\
+\code{SHAPExplainer} & \code{src/xai/} \code{shap\_explainer.py} & Train bg + Test eval $\to$ $[N,96,31]$, 4 PNG, JSON & Ước lượng đóng góp toàn cục qua \code{GradientExplainer} và xếp hạng 31 biến. \\
+\code{IGExplainer} & \code{src/xai/} \code{ig\_explainer.py} & Cohort Spike/Normal, $\Xmat'{=}\mathbf{0} \to [N,96,31], \delta_{\text{Riemann}}$ & Quy gán cục bộ bằng tổng Riemann 50 bước và kiểm định tiên đề Completeness. \\
+\code{LogicalFeatureMapper} & \code{src/xai/} \code{error\_analysis.py} & $[N,96,31] \to$ 14 biến vật lý & Gộp 16 cột \code{wd\_*} và 4 biến chu kỳ để so sánh công bằng đa mô hình. \\
+\code{XAIRepository} & \code{src/app/} \code{data\_repository.py} & \code{xai\_interactive.json} $\to$ REST API & Phục vụ dữ liệu XAI đóng gói ngoại tuyến dưới ràng buộc 0\% PyTorch runtime. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Kiến trúc triển khai Beijing \texorpdfstring{$\PM$}{PM2.5} Atmospheric Observatory và Docker}
+\label{sec:ch3-observatory}
+
+Ở giai đoạn hoàn thiện sản phẩm (WP05), nhóm chuyển dịch từ nguyên mẫu Streamlit đơn khối sang kiến trúc tách biệt backend/frontend mang tên \textbf{\textit{Beijing $\PM$ Atmospheric Observatory}}. Quyết định kỹ thuật này xuất phát trực tiếp từ ràng buộc hạ tầng trên VPS sản xuất chỉ có $837\,\text{MiB}$ RAM: việc nhúng PyTorch ($\sim 2\,\text{GB}$) vào tiến trình web gây rủi ro tràn bộ nhớ (OOM) nghiêm trọng. Kiến trúc mới thiết lập \textbf{Torch-Free Runtime}, kiểm soát chặt giới hạn RAM và tương tác bản đồ khí quyển mượt mà trên trình duyệt.
+
+\subsection{Chuẩn bị tài sản ngoại tuyến và Backend FastAPI Torch-Free}
+Kịch bản ngoại tuyến \code{scripts/prepare\_observatory\_assets.py} biên dịch toàn bộ 68 mô hình chốt bản v3 sang định dạng ONNX (\code{opset=17}) \cite{onnxruntime2021}. Riêng 17 checkpoint Informer phải vượt qua cổng kiểm định trôi lệch (\textit{Drift Gate}) trên \code{dev.csv}, đối chiếu hai bộ thích ứng tất định \code{FixedIndexProbSparse} và \code{FullKeyEq4ProbSparse} trước khi phát hành. Kịch bản đồng thời sinh \code{onnx\_manifest.json} chứa mã băm SHA-256 cùng bộ đệm nhẹ \code{outputs/web\_cache/} gồm \code{telemetry\_test.parquet} (lưu mặt nạ quan trắc thật \code{pm25\_is\_observed}), \code{smog\_episodes.json} (6 đợt ô nhiễm cực đoan), \code{imputation\_stats\_wp01.json} và \code{xai\_interactive.json}.
+
+Tầng phục vụ gồm 13 mô-đun OOP trong \code{src/app/} xây dựng trên FastAPI \cite{ramirez2018fastapi} (hợp đồng API v3.4: 12 REST endpoints, 24 Pydantic schemas). Trước khi suy luận, \code{asset\_registry.py} kiểm chứng chữ ký SHA-256 và thay thế \code{StandardScaler} bằng \code{LightweightStandardScaler} thuần NumPy, loại bỏ cả \code{torch} lẫn \code{scikit-learn} khỏi tiến trình phục vụ. \code{onnx\_engine.py} quản lý phiên ONNX Runtime CPU qua bộ đệm LRU (\code{maxsize=2}) với bất biến \textit{evict-before-load} (giải phóng phiên cũ trước khi nạp phiên mới) nhằm triệt tiêu đỉnh RAM khi chuyển mô hình. Mọi yêu cầu tính toán nặng đi qua \code{ComputeAdmissionMiddleware} và \code{BoundedComputeGate} (\code{max\_active=1}, \code{max\_waiting=4}, \code{wait\_timeout=15s}, \code{compute\_timeout=30s}), thực thi tuần tự trên \code{SingleWorkerComputeExecutor} với cờ hủy hợp tác \code{cancel\_event}, trả mã HTTP 429/504 minh bạch khi quá tải. Tệp CSV tải lên được chặn luồng ở trần $5{,}00\,\text{MiB}$ ($50.000$ dòng, $40$ cột) và cắt nhân quả $\le t_0$ tại \code{preprocessing\_service.py}.
+
+\subsection{Giao diện SPA (React 19 \& Apache ECharts 5)}
+Tầng giao diện (\code{web/src/}) là ứng dụng trang đơn (SPA) bằng React 19 \cite{meta2026react}, TypeScript 5.8, Vite, Tailwind CSS v4 và Apache ECharts 5 \cite{li2018echarts}, giao tiếp qua \code{observatoryApi} khớp kiểu tĩnh 1-1 với Pydantic schemas. Giao diện gồm bốn không gian làm việc: (1) \textbf{Map \& Forecast} vẽ bản đồ lòng chảo Bắc Kinh không phụ thuộc tile server ngoài, chiếu vector gió $(u,v)$ thành trường hạt gió nội suy IDW trên HTML5 Canvas cùng bộ phát lại 6 đợt Smog Episodes; (2) \textbf{XAI Lab} trình bày SHAP, bản đồ nhiệt IG, hoa gió 16 hướng và đối chứng RQ3; (3) \textbf{Model Arena} so sánh 4 kiến trúc qua 4 chân trời và tinh chỉnh trạm; (4) \textbf{CSV Sandbox} kiểm toán chất lượng và suy luận tệp CSV. Tiện ích \code{shanghaiTime.ts} cố định múi giờ \code{Asia/Shanghai (+08:00)} bảo toàn pha ngày--đêm, còn \code{escapeHtml} chống XSS trên tooltip ECharts.
+
+\subsection{Đóng gói Docker Multi-Stage 3 cấp vận hành và triển khai VPS}
+Tệp \code{Dockerfile} sử dụng kiến trúc dựng hai tầng \cite{docker2026,merkel2014docker}: Stage 1 (\code{node:20-alpine}) biên dịch \code{web/dist/}, Stage 2 (\code{python:3.12-slim}) hỗ trợ \code{ARG ENGINE=onnx|pytorch} (mặc định chỉ cài \code{requirements-runtime.txt} không có PyTorch) và không đóng gói trọng số nặng vào ảnh. Khi khởi động, dịch vụ tự kiểm tra tài nguyên gắn ngoài qua 8 cờ \code{CapabilitiesSchema} để vận hành theo ba cấp suy giảm có kiểm soát (\cref{tab:ch3-tiers}).
+
+Trên VPS Ubuntu 24.04 (\url{\LiveAppURL}), hệ thống vận hành theo ngăn xếp Nginx $\to$ systemd $\to$ Uvicorn (1 worker). Nginx (\code{deploy/nginx-pm25.conf}) đảm nhiệm TLS Let's Encrypt, nén \code{gzip} và cache \code{immutable} cho \code{/assets/}, tắt đệm tải lên (\code{proxy\_request\_buffering off}) và giới hạn \code{client\_max\_body\_size 5M}. Tệp dịch vụ \code{deploy/pm25-observatory.service} áp rào chắn bộ nhớ cứng \code{MemoryHigh=220M}, \code{MemoryMax=256M}, \code{--limit-concurrency 16}, \code{MALLOC\_ARENA\_MAX=2} và \code{OMP\_NUM\_THREADS=1} bảo vệ an toàn máy chủ $837\,\text{MiB}$ RAM.
+
+\begin{table}[htbp]
+\centering
+\caption{Kiến trúc suy giảm có kiểm soát theo 3 Cấp vận hành (Operational Tiers) của ứng dụng.}
+\label{tab:ch3-tiers}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\textwidth}{@{}L{2.8cm} L{4.2cm} L{2.6cm} Y@{}}
+\toprule
+\textbf{Cấp vận hành} & \textbf{Tài sản gắn ngoài (Volume Mount)} & \textbf{Engine suy luận} & \textbf{Phạm vi tính năng khả dụng} \\
+\midrule
+\textbf{Cấp 0} (\code{tier\_0\_zero\_mount}) & Không cần mount (dùng sẵn mã nguồn, \code{configs/}, \code{reports/}, \code{ablation/} trong ảnh) & Không kích hoạt (\code{none}) & Model Arena, XAI Archive (10 ảnh PNG), kiểm toán CSV (\code{/api/csv/audit}); suy luận và bản đồ trả HTTP 503 minh bạch. \\
+\textbf{Cấp 1} (\code{tier\_1\_onnx\_runtime}, mặc định) & Mount chỉ đọc \code{outputs/onnx/} (68 tệp + manifest), \code{web\_cache/}, 3 scaler & ONNX Runtime CPU (0\% PyTorch) & Đầy đủ 4 không gian làm việc, suy luận thời gian thực, phát lại bản đồ gió IDW và KPI MAE/RMSE trên mặt nạ quan trắc thật. \\
+\textbf{Cấp 2} (\code{tier\_2\_pytorch\_fallback}) & Ảnh \code{ENGINE=pytorch}; mount checkpoint \code{.pt}, manifest, scaler và dữ liệu & PyTorch CPU (\textit{lazy-loaded}) & Suy luận trực tiếp từ trọng số \code{.pt} phục vụ kiểm định đối chiếu số học với ONNX. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Quản trị mã nguồn, hạ tầng MLOps và quy trình Evidence-First}
+\label{sec:ch3-mlops}
+
+\subsection{Tách biệt cấu hình (Config Decoupling) và Chuẩn tái lập}
+Sáu gói công việc WP01--WP06 dùng chung một nguồn sự thật duy nhất qua \code{configs/default.yaml} (siêu tham số, ranh giới 4 phân vùng thời gian, $L=96$, $\HorizonSet$, seeds $\SeedSet$, \code{balanced\_dev}) và \code{configs/smoke\_test.yaml} (kiểm thử đầu--cuối 2 trạm, 1 epoch, 2 batch/epoch trên CPU dưới 5 phút với thư mục đầu ra cô lập).
+
+\subsection{Hạ tầng MLOps tách bạch mã nguồn -- dữ liệu (DVC S3, DagsHub \& MLflow)}
+Để kho Git không bị phình to bởi tài sản nhị phân, dữ liệu thô, 280 checkpoint \code{.pt} (88 global + 192 station fine-tuned) và 2 bộ chuẩn hóa \code{.joblib} được quản lý qua DVC \cite{kuprieiev2026dvc} (\code{dvc.yaml}, \code{dvc.lock}, đồng bộ DagsHub S3). Phân hệ \code{src/mlops/} phối hợp MLflow \cite{zaharia2018mlflow} xử lý bốn rủi ro thực tế: (1) \code{MLOpsConfig} tách không gian thực nghiệm \code{personal} và \code{official}; (2) \code{DagsHubMLflowTracker} tự động chuyển dự phòng sang SQLite cục bộ (\code{offline\_fallback=True}) khi mất mạng; (3) \code{ChampionPromoter} áp cổng thăng hạng chỉ khi $\text{new\_mse} < \text{current\_champion\_mse}$; và (4) \code{ArtifactResolver} phân giải 3 tầng (cục bộ $\to$ \code{dvc pull} $\to$ MLflow Registry) đóng gói đồng bộ cặp trọng số -- bộ chuẩn hóa vào \code{ModelBundle}.
+
+\subsection{Quy chuẩn Git, Cổng vệ sinh V7, CI 2-Job và lưu vết Evidence-First}
+Kỷ luật làm việc quy định tại \code{AGENTS.md}: cấm commit trực tiếp lên \code{main}, quy ước nhánh \code{<type>/BPM25\_<Task\_ID>\_<slug>}, 100\% OOP kèm docstring tiếng Việt, riêng luồng phục vụ \code{src/app/} cấm lệnh \code{assert} (kiểm chứng bằng AST). Cổng vệ sinh \code{V7GitHygieneVerifier} quét cả cây tracked, staged và lịch sử commit, chặn tuyệt đối các tệp nhị phân/bí mật (\code{*.pt}, \code{*.onnx}, \code{*.csv}, \code{.env*}, \code{.dvc/config.local}). Hệ thống CI 2-Job (\code{.github/workflows/v4-docker-verify.yml}) tự động xác minh trên \code{ubuntu-latest}: Job 1 chạy bộ unit test, cổng V7, build hai Docker image và kiểm chứng Tier 0 + 0\% PyTorch; Job 2 (khi có \code{DAGSHUB\_TOKEN}) chạy \code{dvc pull}, xuất 68 ONNX và kiểm định ma trận Tier 1/Tier 2 kể cả kịch bản giả mạo SHA-256. Mọi tác vụ chỉ được nghiệm thu khi lưu đủ biên bản Markdown tại 4 thư mục bằng chứng trong \code{docs/} (\cref{tab:ch3-evidence}).
+
+\begin{table}[htbp]
+\centering
+\caption{Quy ước lưu vết bằng chứng \textit{Evidence-First} tại thư mục \code{docs/} (được Git theo dõi 100\%).}
+\label{tab:ch3-evidence}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm} L{4.8cm} Y@{}}
+\toprule
+\textbf{Thư mục lưu vết} & \textbf{Quy ước đặt tên tệp} & \textbf{Mục đích kiểm toán} \\
+\midrule
+\code{docs/reports/} & \code{[Task\_ID]\_[YYMMDD]\_[HHMM].md} & Biên bản hoàn thành tác vụ (WP/Task), kết quả nghiệm thu và tích hợp nhánh. \\
+\code{docs/dev-logs/} & \code{[YYMMDD]\_[HHMM].md} & Nhật ký phiên làm việc hàng ngày, theo dõi tiến độ và bàn giao ngữ cảnh. \\
+\code{docs/bug-fixes/} & \code{[YYMMDD]\_[HHMM]\_[ten\_van\_de].md} & Ghi nhận triệu chứng, nguyên nhân gốc rễ, giải pháp vá lỗi và kết quả xác minh. \\
+\code{docs/experiences/} & \code{[ex\_ID]\_[YYMMDD]\_[HHMM].md} & Biên bản thiết lập, giả thuyết và đối chứng các đợt thí nghiệm. \\
+\bottomrule
+\end{tabularx}
+\end{table}

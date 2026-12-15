@@ -1,0 +1,249 @@
+% ==============================================================================
+% appendices/app_b_code.tex — PHỤ LỤC B: MÃ NGUỒN HƯỚNG ĐỐI TƯỢNG CỐT LÕI
+% ==============================================================================
+\chapter{Mã nguồn hướng đối tượng cốt lõi (Data Pipeline, Models, XAI)}
+\label{app:code}
+
+Phụ lục này trích dẫn các đoạn mã nguồn cốt lõi tại nhánh \code{main} của kho mã nguồn \url{\RepoGitURL} (commit \code{\RepoGitCommit}). Để tập trung vào logic thuật toán, các chuỗi tài liệu (\textit{docstring}) được lược gọn; đường dẫn tệp và số dòng ghi kèm tương ứng trực tiếp với tệp gốc trong \code{course\_project/}.
+
+\section{Phân hệ tiền xử lý dữ liệu (WP01)}
+
+\begin{lstlisting}[language=Python, caption={Chia tập tuần tự theo trục thời gian nội trạm (\code{src/data\_pipeline/preprocess.py}, dòng 69--90).}, label={lst:appb-split}]
+def split_chronological_per_station(
+    df: pd.DataFrame,
+    train_end: str = "2015-12-31 23:00:00",
+    train_dev_end: str = "2016-04-30 23:00:00",
+    dev_end: str = "2016-08-31 23:00:00",
+) -> Dict[str, pd.DataFrame]:
+    df = build_datetime_column(df)
+    t_train = pd.Timestamp(train_end)
+    t_train_dev = pd.Timestamp(train_dev_end)
+    t_dev = pd.Timestamp(dev_end)
+    return {
+        "train": df[df["datetime"] <= t_train].copy().reset_index(drop=True),
+        "train_dev": df[(df["datetime"] > t_train) & (df["datetime"] <= t_train_dev)]
+        .copy().reset_index(drop=True),
+        "dev": df[(df["datetime"] > t_train_dev) & (df["datetime"] <= t_dev)]
+        .copy().reset_index(drop=True),
+        "test": df[df["datetime"] > t_dev].copy().reset_index(drop=True),
+    }
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Khớp \code{StandardScaler} duy nhất trên tập Train (\code{src/data\_pipeline/preprocess.py}, dòng 155--173).}, label={lst:appb-scale}]
+def scale_splits(
+    splits: Dict[str, pd.DataFrame],
+    feature_cols: List[str],
+    scaler_path: Optional[Path] = None,
+) -> Tuple[Dict[str, pd.DataFrame], StandardScaler]:
+    scaler = StandardScaler()
+    scaler.fit(splits["train"][feature_cols])
+
+    scaled: Dict[str, pd.DataFrame] = {}
+    for split_name, part in splits.items():
+        df_sc = part.copy()
+        df_sc[feature_cols] = scaler.transform(df_sc[feature_cols])
+        scaled[split_name] = df_sc
+
+    if scaler_path is not None:
+        scaler_path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(scaler, scaler_path)
+    return scaled, scaler
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Sinh cửa sổ trượt nội trạm không nối chéo trạm (\code{src/data\_pipeline/dataset.py}, dòng 5--53).}, label={lst:appb-window}]
+def make_sliding_windows(
+    df, feature_cols, target_col="pm2.5", lookback=96, horizon=24, stride=1
+):
+    if lookback <= 0 or horizon <= 0 or stride <= 0:
+        raise ValueError("lookback, horizon, stride must be > 0.")
+    missing = (set(feature_cols) | {target_col}) - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing columns: {sorted(missing)}")
+
+    groups = (
+        [group for _, group in df.groupby("station", sort=False)]
+        if "station" in df.columns else [df]
+    )
+    all_X, all_y = [], []
+    for group in groups:
+        if "datetime" in group.columns:
+            group = group.sort_values("datetime")
+        data_x = group[feature_cols].to_numpy(dtype=np.float32)
+        data_y = group[target_col].to_numpy(dtype=np.float32)
+        last_start = len(group) - lookback - horizon
+        for start in range(0, last_start + 1, stride):
+            x_end = start + lookback
+            all_X.append(data_x[start:x_end])
+            all_y.append(data_y[x_end : x_end + horizon])
+    if not all_X:
+        return (
+            np.empty((0, lookback, len(feature_cols)), dtype=np.float32),
+            np.empty((0, horizon), dtype=np.float32),
+        )
+    return np.stack(all_X), np.stack(all_y)
+\end{lstlisting}
+
+\section{Phân hệ mô hình dự báo (WP02, WP03)}
+
+\begin{lstlisting}[language=Python, caption={Lớp cơ sở \code{BaseTimeSeriesModel}, \code{LSTMModel.forward} và \code{DLinearModel.forward}.}, label={lst:appb-baselines}]
+# src/models/lstm.py (lines 22-57, 147-176)
+class BaseTimeSeriesModel(nn.Module):
+    def __init__(self, lookback: int, horizon: int, in_features: int) -> None:
+        super().__init__()
+        self.lookback = lookback
+        self.horizon = horizon
+        self.in_features = in_features
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        raise NotImplementedError("Subclasses must implement forward().")
+
+def lstm_forward(self, x: torch.Tensor) -> torch.Tensor:
+    if x.size(-1) != self.in_features:
+        raise ValueError(f"Expected {self.in_features}, got {x.size(-1)}.")
+    lstm_out, _ = self.lstm(x)                  # [B, L, hidden_size]
+    last_hidden = lstm_out[:, -1, :]            # [B, hidden_size]
+    predictions = self.linear_projection(last_hidden)
+    return predictions.unsqueeze(-1)            # [B, H, 1]
+
+# src/models/dlinear.py (lines 236-278)
+def dlinear_forward(self, x: torch.Tensor) -> torch.Tensor:
+    seasonal, trend = self.decomposition(x)     # [B, L, D]
+    seasonal_out = self.linear_seasonal(seasonal.permute(0, 2, 1))
+    trend_out = self.linear_trend(trend.permute(0, 2, 1))
+    combined = (seasonal_out + trend_out).permute(0, 2, 1)  # [B, H, D]
+    predictions = self.projection_pm25(combined)            # [B, H, 1]
+    return predictions.unsqueeze(-1) if predictions.dim() == 2 else predictions
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Cơ chế \code{ProbSparseAttention.forward} hỗ trợ ONNX \code{opset=17} (\code{src/models/informer.py}, dòng 173--223).}, label={lst:appb-informer}]
+bsz, l_q, n_heads, d_k = queries.shape
+l_k, d_v = keys.shape[1], values.shape[-1]
+q_t, k_t, v_t = queries.transpose(1, 2), keys.transpose(1, 2), values.transpose(1, 2)
+
+u_part = min(self.factor * max(1, int(math.ceil(math.log(max(l_k, 2))))), l_k)
+u_top = min(self.factor * max(1, int(math.ceil(math.log(max(l_q, 2))))), l_q)
+
+if self.training or not self.deterministic_eval:
+    idx_sample = torch.randint(0, l_k, (l_q, u_part), device=queries.device)
+    flat_idx = idx_sample.reshape(1, 1, l_q * u_part, 1).expand(bsz, n_heads, -1, d_k)
+    k_sample = torch.gather(k_t, dim=2, index=flat_idx).reshape(bsz, n_heads, l_q, u_part, d_k)
+    q_k_sample = torch.matmul(q_t.unsqueeze(-2), k_sample.transpose(-2, -1)).squeeze(-2)
+    sparsity_m = q_k_sample.max(dim=-1)[0] - q_k_sample.mean(dim=-1)
+else:
+    # Deterministic Eq. (4) evaluation: 100% compatible with ONNX opset=17
+    q_k_full = torch.matmul(q_t, k_t.transpose(-2, -1))
+    sparsity_m = q_k_full.max(dim=-1)[0] - q_k_full.mean(dim=-1)
+
+m_top = sparsity_m.topk(u_top, dim=-1, sorted=True)[1]
+q_reduce = torch.gather(q_t, dim=-2, index=m_top.unsqueeze(-1).expand(bsz, n_heads, u_top, d_k))
+attn = self.dropout(torch.softmax(torch.matmul(q_reduce, k_t.transpose(-2, -1)) / math.sqrt(d_k), dim=-1))
+top_context = torch.matmul(attn, v_t)
+
+context_init = v_t.mean(dim=-2, keepdim=True).expand(bsz, n_heads, l_q, d_v).clone()
+context = torch.scatter(
+    context_init, dim=-2,
+    index=m_top.unsqueeze(-1).expand(bsz, n_heads, u_top, d_v),
+    src=top_context.type_as(context_init),
+)
+return context.transpose(1, 2).contiguous(), None
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Luồng \code{PatchTST.forward} với Channel-Independence và hợp nhất ngoại sinh (\code{src/models/patchtst.py}, dòng 442--487).}, label={lst:appb-patchtst}]
+b_size, seq_len, _ = x.shape
+x_norm, mean, stdev = self.revin.normalize(x) if self.use_revin else (x, None, None)
+
+# 1. Channel-Independent Transformer over continuous channels: (B * C_cont, L)
+x_cont = x_norm[:, :, : self.num_cont]
+x_ci = self._pad_sequence(x_cont.permute(0, 2, 1).contiguous().reshape(b_size * self.num_cont, seq_len))
+patches = x_ci.unfold(dimension=1, size=self.patch_len, step=self.stride)  # ONNX-safe dim=1
+
+z = self.embed_dropout(self.patch_embedding(patches) + self.pos_embedding)
+for layer in self.encoder_layers:
+    z = layer(z)
+z_phys = self.encoder_norm(z).reshape(b_size, self.num_cont, self.num_patches, self.d_model)
+z_target = z_phys[:, self.target_idx, :, :]
+
+# 2. Exogenous patch-level fusion (meteorology, wind one-hot, cyclical time)
+if self.exo_fusion is not None:
+    x_all_ch = self._pad_sequence(x_norm.permute(0, 2, 1).contiguous())
+    exo_patches = x_all_ch.unfold(dimension=2, size=self.patch_len, step=self.stride)
+    z_fused = self.exo_fusion(z_target=z_target, z_phys=z_phys, exo_patches=exo_patches)
+else:
+    z_fused = z_target
+
+# 3. Dual-branch Linear + MLP prediction head
+z_flat = z_fused.reshape(b_size, -1)
+out = self.head_linear(self.head_dropout(z_flat)) + self.head_mlp(z_flat)
+if self.use_revin and mean is not None and stdev is not None:
+    out = self.revin.denormalize_target(out, mean, stdev)
+return out.unsqueeze(-1)
+\end{lstlisting}
+
+\section{Phân hệ huấn luyện, tinh chỉnh, đánh giá và XAI}
+
+\begin{lstlisting}[language=Python, caption={Hàm mất mát \code{PeakShapeLoss}, \code{compute\_selection\_score} (\code{balanced\_dev}) và \code{LoRALinear.merge\_to\_linear}.}, label={lst:appb-train-ft}]
+# training_loop.py (PeakShapeLoss.forward & compute_selection_score)
+def peak_shape_forward(self, preds: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+    pred_v = preds.squeeze(-1) if preds.ndim == 3 and preds.size(-1) == 1 else preds
+    targ_v = targets.squeeze(-1) if targets.ndim == 3 and targets.size(-1) == 1 else targets
+    sq_err = (pred_v - targ_v) ** 2
+    if self.peak_alpha > 0.0:
+        excess = torch.relu(targ_v - self.peak_threshold_z)
+        weights = (1.0 + self.peak_alpha * excess).clamp(max=self.max_weight)
+        base_loss = torch.mean(weights * sq_err)
+    else:
+        base_loss = torch.mean(sq_err)
+    if self.slope_weight > 0.0 and pred_v.size(-1) > 1:
+        slope_loss = torch.mean(((pred_v[..., 1:] - pred_v[..., :-1]) -
+                                 (targ_v[..., 1:] - targ_v[..., :-1])) ** 2)
+        return base_loss + self.slope_weight * slope_loss
+    return base_loss
+
+def compute_selection_score(train_dev_mse, dev_mse, var_train_dev, var_dev, mode="balanced_dev"):
+    mode_clean = str(mode).strip().lower()
+    if mode_clean == "dev": return float(dev_mse)
+    if mode_clean == "train_dev": return float(train_dev_mse)
+    return 0.5 * (float(train_dev_mse) / max(var_train_dev, 1e-6)) + \
+           0.5 * (float(dev_mse) / max(var_dev, 1e-6))
+
+# src/training/finetune_strategies.py (LoRALinear merge back to strict nn.Linear)
+def merge_to_linear(self) -> nn.Linear:
+    delta_w = (self.lora_b.detach() @ self.lora_a.detach()) * self.scaling
+    merged_w = (self.base_layer.weight.detach() + delta_w).to(
+        dtype=self.base_layer.weight.dtype, device=self.base_layer.weight.device
+    )
+    merged = nn.Linear(self.in_features, self.out_features, bias=self.base_layer.bias is not None,
+                       device=self.base_layer.weight.device, dtype=self.base_layer.weight.dtype)
+    with torch.no_grad():
+        merged.weight.copy_(merged_w)
+        if self.base_layer.bias is not None:
+            merged.bias.copy_(self.base_layer.bias.detach())
+    return merged
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Lớp bọc \code{\_HorizonModel}, \code{SHAPExplainer} và \code{IGExplainer} (\code{src/xai/}).}, label={lst:appb-xai}]
+class _HorizonModel(nn.Module):
+    def __init__(self, model: nn.Module, target_horizon_idx: int = 0) -> None:
+        super().__init__()
+        self.model = model
+        self.target_horizon_idx = target_horizon_idx
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        preds = self.model(x)
+        if preds.ndim == 2:
+            return preds[:, self.target_horizon_idx : self.target_horizon_idx + 1]
+        if preds.ndim == 3:
+            return preds[:, self.target_horizon_idx, :]
+        raise ValueError(f"Invalid prediction shape: {preds.shape}")
+
+# src/xai/ig_explainer.py (lines 76-115)
+def attribute(self, inputs, baseline=None, target_horizon_idx=0, n_steps=50):
+    ig = IntegratedGradients(_HorizonModel(self.model, target_horizon_idx))
+    inputs_tensor = inputs.to(self.device).requires_grad_(True)
+    baseline_tensor = torch.zeros_like(inputs_tensor) if baseline is None else baseline.to(self.device)
+    attributions, delta = ig.attribute(
+        inputs_tensor, baselines=baseline_tensor, target=0,
+        n_steps=n_steps, return_convergence_delta=True
+    )
+    return attributions.detach().cpu().numpy(), delta.detach().cpu().numpy()
+\end{lstlisting}

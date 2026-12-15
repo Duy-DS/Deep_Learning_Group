@@ -1,0 +1,84 @@
+% ==============================================================================
+% appendices/app_c_tables.tex — PHỤ LỤC C: BẢNG SỐ LIỆU CHI TIẾT 3 SEEDS & 12 TRẠM
+% ==============================================================================
+\chapter{Bảng số liệu thực nghiệm chi tiết qua 3 seeds, 12 trạm và Smoke Test}
+\label{app:tables}
+
+\section{Kết quả Global Pre-training chính thức độ chính xác 6 chữ số thập phân (bản v3)}
+
+\cref{tab:appc-global-full} được sinh tự động từ \code{model\_v3/outputs/reports/global\_pretrain\_summary\_multivariate\_H*.csv} với độ lệch chuẩn mẫu ($\text{ddof}=1$) qua 3 hạt giống $\SeedSet$.
+
+\input{tables/tab_appc_global_full}
+
+\section{Kết quả đối chiếu bản kiểm toán Peak Capture kèm Dev MSE (mùa Hè vs. Đông)}
+
+Nhằm định lượng rõ khoảng cách phân phối giữa tập Dev mùa Hè và tập Test mùa Đông, \cref{tab:appc-dev-audit} trình bày kết quả đợt kiểm toán bổ sung cột Dev MSE (\code{AUDIT\_WP03\_PEAK\_CAPTURE\_VS\_TRAINING\_AUDIT\_261129\_1936.md}). Chênh lệch gấp $\sim 4\text{--}5$ lần giữa Dev MSE ($0{,}19\text{--}0{,}29$) và Test MSE ($0{,}82\text{--}1{,}58$) khẳng định tầm quan trọng của cơ chế chọn checkpoint \code{balanced\_dev}.
+
+\begin{table}[htbp]
+\centering
+\caption{Kết quả đối chiếu bản kiểm toán Peak Capture kèm Dev MSE mùa Hè ($D=31$, 3 seeds).}
+\label{tab:appc-dev-audit}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}cl S[table-format=1.4(4)] S[table-format=1.4(4)] S[table-format=1.4(4)] S[table-format=3.2] S[table-format=2.2]@{}}
+\toprule
+{$H$} & {Mô hình} & {Test MSE} & {Test MAE} & {Dev MSE (Hè)} & {SpikeMAE (\ugm)} & {PeakCap (\%)} \\
+\midrule
+\multirow{4}{*}{24h} & DLinear & 0,8209 +- 0,0147 & 0,6079 +- 0,0081 & 0,2116 +- 0,0038 & 84,32 & 66,33 \\
+ & PatchTST & 0,8471 +- 0,0507 & 0,5865 +- 0,0113 & 0,1878 +- 0,0020 & 83,13 & 74,01 \\
+ & Informer & 0,9473 +- 0,0865 & 0,6197 +- 0,0100 & 0,2031 +- 0,0051 & 86,52 & 69,77 \\
+ & LSTM & 1,2226 +- 0,1372 & 0,7487 +- 0,0264 & 0,2370 +- 0,0175 & 107,92 & 73,64 \\
+\midrule
+\multirow{4}{*}{48h} & DLinear & 1,1105 +- 0,0005 & 0,7554 +- 0,0030 & 0,2530 +- 0,0036 & 107,30 & 59,46 \\
+ & PatchTST & 1,2762 +- 0,0235 & 0,7647 +- 0,0047 & 0,2264 +- 0,0001 & 108,23 & 69,77 \\
+ & Informer & 1,4403 +- 0,2530 & 0,8166 +- 0,0644 & 0,2453 +- 0,0126 & 108,18 & 70,54 \\
+ & LSTM & 1,3777 +- 0,1178 & 0,8473 +- 0,0304 & 0,2719 +- 0,0049 & 118,75 & 66,46 \\
+\midrule
+\multirow{4}{*}{96h} & DLinear & 1,3813 +- 0,0486 & 0,8839 +- 0,0195 & 0,2976 +- 0,0225 & 130,66 & 53,72 \\
+ & PatchTST & 1,4320 +- 0,0970 & 0,8725 +- 0,0034 & 0,2558 +- 0,0042 & 120,40 & 63,86 \\
+ & Informer & 1,4432 +- 0,2454 & 0,8568 +- 0,0496 & 0,2610 +- 0,0105 & 126,89 & 55,52 \\
+ & LSTM & 1,4604 +- 0,0566 & 0,9126 +- 0,0258 & 0,2794 +- 0,0113 & 130,05 & 59,14 \\
+\midrule
+\multirow{4}{*}{192h} & DLinear & 1,4771 +- 0,0233 & 0,9281 +- 0,0141 & 0,2803 +- 0,0009 & 132,63 & 48,49 \\
+ & PatchTST & 1,4611 +- 0,0061 & 0,9243 +- 0,0132 & 0,2710 +- 0,0090 & 132,90 & 49,41 \\
+ & Informer & 1,5755 +- 0,1599 & 0,9459 +- 0,0336 & 0,2649 +- 0,0034 & 132,45 & 45,74 \\
+ & LSTM & 1,5446 +- 0,0007 & 0,9377 +- 0,0043 & 0,2947 +- 0,0027 & 147,42 & 47,12 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Chi tiết biến động Test MSE Trước \texorpdfstring{$\to$}{->} Sau Fine-tuning trên 12 trạm (bản v3, \texorpdfstring{$H=192$}{H=192})}
+
+\cref{tab:appc-ft-stations-h192} (sinh tự động từ \code{before\_vs\_after\_by\_station\_multivariate\_H192.csv}) minh họa chi tiết sự phân hóa không gian giữa nhóm trạm ngoại ô phía Bắc và nội đô/phía Nam cũng như mức cải thiện đồng loạt của Informer ($11/12$ trạm) và DLinear ($12/12$ trạm) bằng chiến lược \code{gradual\_unfreeze}.
+
+\input{tables/tab_appc_ft_stations_h192}
+
+\section{Bằng chứng kiểm thử Smoke Test End-to-End 6 bước trên CPU}
+
+Trước khi đưa lên GPU đám mây, toàn bộ đường ống 6 bước đã được xác minh thực tế trên CPU cục bộ bằng \code{configs/smoke\_test.yaml} (2 trạm, 1 epoch, 2 batch/epoch, xuất 29 MLflow runs và gói sao lưu 777 tệp) trong tổng thời gian $77{,}08$ giây (\cref{tab:appc-smoke}).
+
+\begin{table}[htbp]
+\centering
+\caption{Bằng chứng kiểm thử Smoke Test End-to-End 6 bước trên CPU local (\code{T0305\_SMOKE\_TEST}).}
+\label{tab:appc-smoke}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\textwidth}{@{}c L{3.2cm} Y C{1.1cm} C{1.4cm}@{}}
+\toprule
+\textbf{Bước} & \textbf{Hạng mục kiểm định} & \textbf{Lệnh thực thi chuẩn hóa} & \textbf{Exit} & \textbf{Thời gian} \\
+\midrule
+1 & Tải \& xác thực dữ liệu thô & \code{python scripts/download\_data.py --output-dir data/raw} & 0 & 0,30\,s \\
+2 & Tiền xử lý nhân quả $D=31$ & \code{python -m src.data\_pipeline.preprocess --config configs/smoke\_test.yaml} & 0 & 7,74\,s \\
+3 & Pre-train 4 mô hình & \code{python training\_loop.py --config configs/smoke\_test.yaml} & 0 & 18,79\,s \\
+4 & Fine-tuning 4 mô hình $\times$ 2 trạm & \code{python fine\_tune.py --config configs/smoke\_test.yaml} & 0 & 20,32\,s \\
+5 & Ablation Studies (1, 2, 3) & \code{python run\_ablation.py --config configs/smoke\_test.yaml} & 0 & 18,84\,s \\
+6 & Xuất CSV MLflow \& Nén Backup & \code{python -m src.utils.exp\_backup --mlruns-dir mlruns\_test --output-dir outputs\_test --backup-dir backups\_test --include-checkpoints} & 0 & 11,07\,s \\
+\midrule
+\textbf{Tổng} & \textbf{Toàn tuyến 6 bước End-to-End} & \textbf{Xác minh hoàn tất 100\% đường chạy kỹ thuật trên CPU $< 5$ phút} & \textbf{0} & \textbf{77,08\,s} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textit{Ghi chú lưu vết tái lập:} Toàn bộ tệp CSV chi tiết từng hạt giống (\code{global\_pretrain\_runs\_multivariate\_H*.csv}) và đối chứng từng trạm (\code{before\_vs\_after\_by\_station\_*.csv}) đều có thể tái tạo trực tiếp qua \code{scripts/train.sh} và \code{scripts/ablation.sh} hoặc khôi phục qua \code{scripts/restore\_backup.py}.

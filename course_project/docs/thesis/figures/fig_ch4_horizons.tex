@@ -1,0 +1,68 @@
+% ==============================================================================
+% figures/fig_ch4_horizons.tex — HÌNH 4.1 VECTOR PGFPLOTS (TỪ CSV GỐC model_v3)
+% ==============================================================================
+\input{figures/data/fig41_horizons_data}
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.485\textwidth}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.92\linewidth, height=5.8cm,
+  title style={font=\footnotesize\bfseries, color=NavyPrimary},
+  title={(a) Sai số Test MSE theo chân trời (3 seeds)},
+  ylabel={Test MSE (Z-score, mean $\pm$ std)},
+  label style={font=\scriptsize},
+  tick label style={font=\scriptsize},
+  xtick={1,2,3,4},
+  xticklabels={$24\text{h}$,$48\text{h}$,$96\text{h}$,$192\text{h}$},
+  ymin=0.72, ymax=1.82,
+  ymajorgrids=true, grid style={dashed,BorderGray},
+  legend style={at={(0.98,0.03)},anchor=south east,font=\tiny,draw=BorderGray,fill=white,fill opacity=0.92},
+  every axis plot/.append style={thick, mark size=1.8pt}
+]
+\addplot[SlateGray, mark=square*, error bars/.cd, y dir=both, y explicit] coordinates { \DataHorizonMSELSTM };
+\addplot[NavyPrimary, mark=*, error bars/.cd, y dir=both, y explicit] coordinates { \DataHorizonMSEDLINEAR };
+\addplot[AmberAccent, mark=triangle*, error bars/.cd, y dir=both, y explicit] coordinates { \DataHorizonMSEINFORMER };
+\addplot[TealAccent, mark=diamond*, error bars/.cd, y dir=both, y explicit] coordinates { \DataHorizonMSEPATCHTST };
+\legend{LSTM, DLinear, Informer, PatchTST}
+\end{axis}
+\end{tikzpicture}%
+}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.485\textwidth}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=6pt,
+  width=0.92\linewidth, height=5.8cm,
+  title style={font=\footnotesize\bfseries, color=NavyPrimary},
+  title={(b) Tỷ lệ bắt đỉnh PeakCap ($\PM \ge \ug{150}$)},
+  ylabel={Peak Capture Ratio (\%)},
+  label style={font=\scriptsize},
+  tick label style={font=\scriptsize},
+  xtick={1,2,3,4},
+  xticklabels={$24\text{h}$,$48\text{h}$,$96\text{h}$,$192\text{h}$},
+  ymin=0, ymax=108,
+  enlarge x limits=0.22,
+  ymajorgrids=true, grid style={dashed,BorderGray},
+  legend columns=4,
+  legend style={at={(0.5,0.97)},anchor=north,font=\tiny,draw=BorderGray,fill=white,fill opacity=0.95,/tikz/every even column/.append style={column sep=3pt}}
+]
+\addplot[fill=SlateGray!85, draw=none] coordinates { \DataHorizonPeakLSTM };
+\addplot[fill=NavyPrimary, draw=none] coordinates { \DataHorizonPeakDLINEAR };
+\addplot[fill=AmberAccent!90, draw=none] coordinates { \DataHorizonPeakINFORMER };
+\addplot[fill=TealAccent, draw=none,
+  nodes near coords={\pgfmathprintnumber[fixed,precision=1,use comma]{\pgfplotspointmeta}\%},
+  every node near coord/.append style={font=\tiny\bfseries, color=TealAccent, yshift=1.5pt}
+] coordinates { \DataHorizonPeakPATCHTST };
+\legend{LSTM, DLinear, Informer, PatchTST}
+\end{axis}
+\end{tikzpicture}%
+}
+\end{subfigure}
+\caption{Đối sánh trực quan 4 mô hình qua 4 chân trời $\HorizonSet$ ($D=31$, 3 seeds): (a) Test MSE ($\text{mean} \pm \text{std}$); (b) Tỷ lệ bắt đỉnh Peak Capture Ratio (vẽ vector trực tiếp từ \code{global\_pretrain\_summary\_multivariate\_H*.csv}).}
+\label{fig:ch4-horizons}
+\end{figure}

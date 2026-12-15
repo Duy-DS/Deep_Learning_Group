@@ -1,0 +1,168 @@
+% ==============================================================================
+% appendices/app_d_deployment.tex — PHỤ LỤC D: DOCKER, REST API & GIAO DIỆN
+% ==============================================================================
+\chapter{Hướng dẫn đóng gói Docker và minh họa giao diện Observatory}
+\label{app:deployment}
+
+Ứng dụng minh họa sản xuất của đề tài — \textbf{\textit{Beijing $\PM$ Atmospheric Observatory}} — vận hành theo kiến trúc tách biệt FastAPI (hợp đồng API v3.4, 12 REST endpoints) và React 19 + TypeScript + Vite + Apache ECharts 5 SPA, suy luận trực tiếp trên 68 mô hình ONNX (\code{opset=17}) không cần PyTorch tại \url{\LiveAppURL}.
+
+\section{Cấu trúc Dockerfile đa tầng và lệnh triển khai container}
+
+\begin{lstlisting}[caption={Cấu trúc \code{Dockerfile} đa tầng hai giai đoạn (\code{course\_project/Dockerfile}).}, label={lst:appd-dockerfile}]
+# Stage 1: Build React 19 + TypeScript + Vite SPA (web/dist)
+FROM node:20-alpine AS web-builder
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+# Stage 2: Minimal Python 3.12 Runtime (ENGINE=onnx torch-free | ENGINE=pytorch)
+FROM python:3.12-slim AS runtime
+ARG ENGINE=onnx
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    OBSERVATORY_ENGINE=${ENGINE} OBSERVATORY_MAX_CACHED_SESSIONS=2
+WORKDIR /app
+COPY requirements-runtime.txt ./
+RUN if [ "${ENGINE}" = "pytorch" ]; then \
+      pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0,<3.0.0" && \
+      pip install --no-cache-dir -r requirements-runtime.txt; \
+    elif [ "${ENGINE}" = "onnx" ]; then \
+      pip install --no-cache-dir -r requirements-runtime.txt; \
+    else echo "Unsupported ENGINE=${ENGINE}" >&2; exit 1; fi
+
+COPY src/ ./src/
+COPY configs/ ./configs/
+COPY training_loop.py train_baseline.py utils_metrics.py ./
+COPY outputs/reports/ ./outputs/reports/
+COPY outputs/ablation/ ./outputs/ablation/
+COPY --from=web-builder /build/web/dist ./web/dist
+EXPOSE 8501
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["python","-c","import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/api/health',timeout=3).status==200 else 1)"]
+CMD ["uvicorn","src.app.api:app","--host","0.0.0.0","--port","8501","--workers","1","--limit-concurrency","16","--timeout-keep-alive","5"]
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash, caption={Lệnh dựng ảnh và chạy container theo Cấp 0 (zero-mount) và Cấp 1 (ONNX sản xuất).}, label={lst:appd-docker-cmd}]
+cd course_project
+# Build production torch-free ONNX image (recommended)
+docker build --build-arg ENGINE=onnx -t beijing-pm25-observatory:onnx .
+
+# Run Tier 0 (zero-mount): Arena, archived XAI, CSV audit
+docker run --rm -p 8501:8501 beijing-pm25-observatory:onnx
+
+# Run Tier 1 (full 4 tabs, ONNX inference, read-only volume mounts)
+docker run --rm -p 8501:8501 \
+  -e OBSERVATORY_ENGINE=onnx -e OBSERVATORY_MAX_CACHED_SESSIONS=2 \
+  -v "$(pwd)/outputs/onnx:/app/outputs/onnx:ro" \
+  -v "$(pwd)/outputs/web_cache:/app/outputs/web_cache:ro" \
+  -v "$(pwd)/outputs/checkpoints/global:/app/outputs/checkpoints/global:ro" \
+  -v "$(pwd)/data:/app/data:ro" \
+  beijing-pm25-observatory:onnx
+
+curl http://127.0.0.1:8501/api/health
+\end{lstlisting}
+
+\section{Danh mục 12 điểm cuối REST API và kiểm tra sức khỏe trực tuyến}
+
+\begin{table}[htbp]
+\centering
+\caption{Danh sách 12 điểm cuối REST API và route SPA của máy chủ FastAPI (\code{src/app/api.py}).}
+\label{tab:appd-api}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}L{1.4cm} L{4.6cm} Y@{}}
+\toprule
+\textbf{Phương thức} & \textbf{Điểm cuối (Endpoint)} & \textbf{Chức năng} \\
+\midrule
+\code{GET} & \code{/api/health} & Trạng thái dịch vụ, engine, cấp vận hành, 8 cờ năng lực, số mô hình, RAM RSS \\
+\code{GET} & \code{/api/stations} & Danh sách 12 trạm quan trắc kèm tọa độ WGS84 và siêu dữ liệu khu vực \\
+\code{GET} & \code{/api/episodes} & Danh mục 6 đợt Smog Spike lịch sử chọn sẵn để phát lại trên bản đồ \\
+\code{GET} & \code{/api/map/frame} & Khung bản đồ 12 trạm và trường gió IDW tại mốc phát dự báo $t_0$ \\
+\code{GET} & \code{/api/map/episode/{id}} & Chuỗi 73 khung bản đồ theo giờ của một đợt ô nhiễm ($-48\text{h} \to +24\text{h}$) \\
+\code{POST} & \code{/api/forecast/station} & Suy luận đa mô hình (1--4 kiến trúc) tại một trạm và mốc $t_0$ từ tập Test \\
+\code{POST} & \code{/api/csv/audit} & Kiểm toán cấu trúc PRSA và cổng nhân quả $\le t_0$ của tệp CSV tải lên \\
+\code{POST} & \code{/api/forecast/csv} & Suy luận dự báo trên tệp CSV người dùng tải lên sau khi đạt kiểm toán \\
+\code{POST} & \code{/api/forecast/csv/sample} & Chạy suy luận mẫu chỉ đọc trên tệp dữ liệu PRSA thực tế tích hợp sẵn \\
+\code{GET} & \code{/api/xai/summary} & Hồ sơ kiểm toán WP04, tóm tắt SHAP/IG, bảng RQ3 và ma trận tương tác \\
+\code{GET} & \code{/api/xai/figures/{name}} & Phục vụ 10 ảnh biểu đồ XAI lưu trữ nằm trong danh sách trắng \\
+\code{GET} & \code{/api/arena/metrics} & Số liệu Ablation 1--3 và Fine-tuning (Z-score \& vật lý) cho Model Arena \\
+\code{GET} & \code{/{spa\_path}} & Phục vụ tệp tĩnh của ứng dụng React SPA (ngoài lược đồ OpenAPI) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{lstlisting}[caption={Phản hồi thực tế từ \code{GET https://pm25.joiboi.app/api/health} xác nhận Cấp 1 ONNX.}, label={lst:appd-health}]
+{
+  "status": "ok",
+  "engine": "onnx",
+  "tier": "tier_1_onnx_runtime",
+  "manifest_verified": true,
+  "capabilities": {
+    "map_replay": true, "live_inference": true, "observed_gt_kpi": true,
+    "xai_archived_summary": true, "xai_interactive_matrix": true,
+    "arena_metrics": true, "csv_audit": true, "csv_sample_available": true
+  },
+  "missing_assets": [],
+  "servable_models_count": 68,
+  "informer_release_blocked": false,
+  "selected_informer_adapter": "FullKeyEq4ProbSparse",
+  "available_models_count": 68,
+  "rss_mib": 153.633
+}
+\end{lstlisting}
+
+\section{Minh họa giao diện toàn trang và xử lý sự cố vận hành}
+
+Các \cref{fig:appd-tab1}, \cref{fig:appd-tab2-3} và \cref{fig:appd-tab4} chụp toàn trang bốn tab chức năng trực tiếp từ hệ thống đang vận hành tại \url{\LiveAppURL} theo múi giờ chuẩn Bắc Kinh \code{Asia/Shanghai (+08:00)}, và \cref{tab:appd-troubleshoot} tổng hợp các sự cố thường gặp cùng phương án xử lý.
+
+\begin{figure}[htbp]
+\centering
+\fbox{\includegraphics[width=0.88\textwidth, height=0.80\textheight, keepaspectratio]{tab1_map_full.png}}
+\caption{Ảnh chụp toàn trang Tab 1 -- Map \& Forecast (đợt EP01, Dongsi $646{,}0\,\ugm$, kèm bảng đối sánh đa mô hình và biểu đồ quỹ đạo 24h) trên hệ thống trực tuyến.}
+\label{fig:appd-tab1}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.485\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.96\linewidth, height=0.78\textheight, keepaspectratio]{tab2_arena_full.png}}
+  \caption{Tab 3 -- Model Arena (toàn trang bảng 16 dòng đa tầm nhìn thang vật lý và Ablation).}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.485\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.96\linewidth, height=0.78\textheight, keepaspectratio]{tab3_xai_full.png}}
+  \caption{Tab 2 -- XAI Lab (toàn trang Cohort A/B 1.906 cửa sổ, SHAP Top 15 \& IG).}
+\end{subfigure}
+\caption{Ảnh chụp toàn trang Tab Model Arena và Tab XAI Lab trên hệ thống trực tuyến.}
+\label{fig:appd-tab2-3}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\fbox{\includegraphics[width=0.94\textwidth, height=0.80\textheight, keepaspectratio]{tab4_sandbox_full.png}}
+\caption{Ảnh chụp toàn trang Tab 4 -- CSV Sandbox sau khi nạp mẫu PRSA thực tế kèm kết quả kiểm toán \code{PRSAValidator} và cổng nhân quả $\le t_0$.}
+\label{fig:appd-tab4}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Một số sự cố thường gặp khi triển khai container/VPS và phương án xử lý.}
+\label{tab:appd-troubleshoot}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{4.0cm} L{5.0cm} Y@{}}
+\toprule
+\textbf{Hiện tượng} & \textbf{Nguyên nhân} & \textbf{Cách xử lý} \\
+\midrule
+\code{/api/health} báo \code{tier\_0\_zero\_mount}, suy luận trả HTTP 503 & Chưa gắn đủ \code{outputs/onnx/}, \code{web\_cache/} hoặc các tệp scaler & Gắn đủ 4 thư mục chỉ đọc theo lệnh Cấp 1 tại \cref{lst:appd-docker-cmd}. \\
+\code{manifest\_verified = false}, từ chối nạp mô hình & Tệp \code{.onnx} không khớp mã băm SHA-256 trong \code{onnx\_manifest.json} & Xuất lại tài sản đồng bộ bằng \code{scripts/prepare\_observatory\_assets.py}. \\
+Dự báo lệch thang đo bất thường & Scaler không khớp thang đo CSV đầu vào (chuẩn hóa kép) & Khởi tạo lại \code{standard\_scaler.pkl} theo hướng dẫn README Mục 6.2. \\
+HTTP 429 khi nhiều client đồng thời & Cổng \code{BoundedComputeGate} chặn tải có kiểm soát bảo vệ RAM & Thử lại sau vài giây hoặc nâng giới hạn RAM/worker máy chủ. \\
+Tệp CSV bị từ chối khi tải lên & Vượt trần $5{,}00\,\text{MiB}$, $50.000$ dòng $\times 40$ cột hoặc sai mã hướng gió & Cắt gọn tệp hoặc đối chiếu cấu trúc với tệp mẫu PRSA tích hợp. \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,278 @@
+% ==============================================================================
+% chapters/ch4_experiments.tex — CHƯƠNG 4: THIẾT KẾ THỰC NGHIỆM VÀ ĐÁNH GIÁ KẾT QUẢ
+% ==============================================================================
+\chapter{THIẾT KẾ THỰC NGHIỆM VÀ ĐÁNH GIÁ KẾT QUẢ}
+\label{ch:experiments}
+
+\section{Thiết lập môi trường thực nghiệm, siêu tham số và tính tái lập (3 seeds)}
+\label{sec:ch4-setup}
+
+Mọi thực nghiệm chính thức tuân thủ nguyên tắc so sánh công bằng (\textit{Fair Benchmark}): cả 4 kiến trúc (LSTM, DLinear, Informer, PatchTST) cùng phiên bản đối chứng \code{informer\_full} dùng chung 4 tệp dữ liệu tiền xử lý nhân quả từ 12 trạm Bắc Kinh (\code{data/preprocess/}), chung Train-only \code{StandardScaler} ($D=31$ đa biến, $D=1$ đơn biến), chung bước trượt đánh giá \code{eval\_stride=1} (\code{drop\_last=False}) và chung 3 hạt giống ngẫu nhiên $\SeedSet$ (\cref{tab:ch4-setup}).
+
+\begin{table}[htbp]
+\centering
+\caption{Thông số môi trường thực nghiệm, phân chia dữ liệu và siêu tham số chốt bản v3.}
+\label{tab:ch4-setup}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabularx}{\textwidth}{@{}L{3.5cm} Y@{}}
+\toprule
+\textbf{Nhóm cấu hình} & \textbf{Thông số chi tiết (đối chiếu \code{configs/default.yaml} và nhật ký \code{model\_v3})} \\
+\midrule
+Môi trường \& Phần cứng & Python 3.11+, PyTorch 2.5+ \cite{paszke2019pytorch}, scikit-learn 1.5+, Captum, SHAP, ONNX Runtime; huấn luyện chính thức trên GPU CUDA (NVIDIA T4 / P100 trên Kaggle/Colab) bật AMP; kiểm định cục bộ trên CPU. \\
+Phân chia dữ liệu (12 trạm UCI PRSA) & Tổng 420.768 bản ghi ($35.064$ giờ/trạm), chia tuyến tính không xáo trộn: Train 298.368 dòng (03/2013--12/2015); Train-Dev 34.848 dòng (01--04/2016); Dev 35.424 dòng (05--08/2016); Test 52.128 dòng (09/2016--02/2017; 50.700 cửa sổ đánh giá ở $H=24$). \\
+Cửa sổ \& Đặc trưng & $L=96$ giờ; $\HorizonSet$ giờ; \code{train\_stride=4} (Pretrain), \code{stride=2} (Finetune), \code{eval\_stride=1}; Đa biến $D=31$ (11 liên tục + 4 Sin/Cos + 16 \code{wd\_*}), Đơn biến $D=1$. \\
+Huấn luyện Global (Pre-training) & Seeds $\SeedSet$; \code{batch\_size=512}; 25 epochs; \code{patience=5} (\code{balanced\_dev}); AdamW ($\text{wd}=3\times 10^{-2}$); \code{StepwiseWarmupCosine} (warmup 15\%); \code{max\_grad\_norm=1,0}; \code{PeakShapeLoss} ($\tau_z=0{,}84, \alpha=0{,}15, \lambda_{\text{slope}}=0{,}05, w_{\max}=3{,}0$); \code{eval\_metric=MSELoss}. \\
+Siêu tham số 4 mô hình (bản chốt v3) & $\bullet$ \textbf{LSTM:} \code{hidden=128}, 2 tầng, \code{dropout=0,35}, $\text{lr}=1{,}5\times 10^{-4}$ (nhật ký v3; mặc định cục bộ YAML: $0{,}30 / 3\times 10^{-4}$).\newline
+$\bullet$ \textbf{DLinear:} \code{kernel\_size=25}, $\text{lr}=1{,}0\times 10^{-3}$.\newline
+$\bullet$ \textbf{Informer / Full:} $d_{\text{model}}=128, n_{\text{heads}}=4, e=2, d=1, d_{\text{ff}}=256$, \code{factor=5} (Full: 96), $L_{\text{label}}=48$, \code{dropout=0,25}, $\text{lr}=1{,}0\times 10^{-4}$, GELU, \code{deterministic\_eval=True}.\newline
+$\bullet$ \textbf{PatchTST:} $P=12, S=6, d_{\text{model}}=128, n_{\text{heads}}=4, e=3, d_{\text{ff}}=256$, \code{dropout=0,30}, $\text{lr}=2{,}0\times 10^{-4}$. (Tất cả tắt RevIN và ResidualAnchorWrapper). \\
+Tinh chỉnh cục bộ (Fine-tuning) & \code{batch\_size=64}; 15 epochs; \code{patience=5}; $\text{lr}=1{,}5\times 10^{-4}$; \code{backbone\_lr\_ratio=0,05}; $\text{wd}=10^{-3}$; \code{MSELoss}; \code{ReduceLROnPlateau}; 4 chiến lược Cách B. \\
+Hệ thống độ đo kép & Thang Z-score (MSE, RMSE, MAE) và thang vật lý \ugm\ (MAE/RMSE, SpikeMAE, PeakCap, Heavy Smog F1, AQI-4 Acc/Macro-F1). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trong quá trình kiểm toán dữ liệu gốc UCI ID 501 và tối ưu trên GPU, nhóm đã thực hiện năm điều chỉnh kỹ thuật có chủ đích so với đề cương ban đầu và giải trình minh bạch tại \cref{tab:ch4-proposal-diff}.
+
+\begin{table}[htbp]
+\centering
+\caption{Đối chiếu và giải trình minh bạch các điều chỉnh kỹ thuật từ Proposal sang bản triển khai chốt v3.}
+\label{tab:ch4-proposal-diff}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\textwidth}{@{}L{2.5cm} L{3.6cm} L{4.0cm} Y@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{Proposal ban đầu} & \textbf{Bản triển khai chốt v3} & \textbf{Lý do khoa học của sự điều chỉnh} \\
+\midrule
+Số trạm dữ liệu & 36 trạm khí / 15 trạm khí tượng ($\sim 420.768$ dòng) & \textbf{12 trạm} UCI PRSA ID 501 ($12 \times 35.064 = 420.768$) & Chuẩn hóa đúng tệp công bố UCI ID 501 \cite{chen2017beijing}; phân biệt rõ số liệu bối cảnh trong Zhang và cộng sự \cite{zhang2017beijing}. \\
+Tập đặc trưng & 7 biến (gồm 5 hướng gió) & \textbf{31 đặc trưng} (11 liên tục + 4 Sin/Cos + \textbf{16 hướng gió}) & Khai thác trọn vẹn lược đồ UCI ID 501 giúp DLinear và PatchTST khai thác hiệu quả tín hiệu khí tượng. \\
+Mốc chia thời gian & 60/10/10/20 lệch chu kỳ mùa & Train 03/13--12/15; Train-Dev 01--04/16; Dev 05--08/16; Test 09/16--02/17 & Tách rạch ròi mùa Đông--Xuân và mùa Hè để \code{balanced\_dev} triệt tiêu thiên lệch mùa vụ mà không rò rỉ Test. \\
+Hàm mất mát \& Lịch học & MSE, AdamW ($\text{lr}=10^{-4}$), Patience 10 & \code{PeakShapeLoss} (val/test vẫn giữ MSE), AdamW phân tách, WarmupCosine, Patience 5 & Chống làm phẳng đỉnh Smog Spikes ($\ge\ug{150}$), ổn định đa seed cho Informer và hạn chế overfit sớm ở LSTM. \\
+Informer Distilling & \code{Conv1d + MaxPool} stride 2 giữa tầng Encoder & 2 tầng Encoder nhẹ ($d_{\text{model}}=128$) giữ độ phân giải từng giờ & Với $L=96$, giữ độ phân giải từng giờ tránh làm mờ pha tăng đột ngột cận đỉnh và cắt giảm $\sim 21\times$ tham số ($483{,}8\text{K}$--$505{,}3\text{K}$). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trước khi huấn luyện quy mô lớn trên GPU, hệ thống vượt qua hai lớp xác minh tự động: 69 unit tests lõi WP03/Fine-tuning (bổ sung thành 138/138 test pass trên toàn bộ 11 bộ kiểm thử live) và kịch bản Smoke Test End-to-End 6 bước bằng \code{configs/smoke\_test.yaml} hoàn tất trên CPU trong $77{,}08$ giây (chi tiết tại \cref{tab:appc-smoke}).
+
+% ==============================================================================
+\section{Kết quả đối sánh hiệu năng tổng thể và tinh chỉnh cục bộ}
+\label{sec:ch4-main-results}
+
+\subsection{So sánh các mô hình Baseline và SOTA qua 4 chân trời dự báo}
+\label{subsec:ch4-baseline-sota}
+
+\cref{tab:ch4-main-benchmark} (sinh tự động từ \code{model\_v3/outputs/reports/}) tổng hợp kết quả thực nghiệm chốt bản v3 trên cả 16 tổ hợp (4 mô hình $\times$ 4 chân trời), trực quan hóa bằng vector tại \cref{fig:ch4-horizons}.
+
+\input{tables/tab_ch4_main_benchmark}
+\input{figures/fig_ch4_horizons}
+
+Từ \cref{tab:ch4-main-benchmark} và \cref{fig:ch4-horizons}, bốn phát hiện khoa học trọng yếu trực tiếp trả lời \textbf{RQ2} được xác lập:
+
+\begin{keyfinding}[Phát hiện cốt lõi RQ2 — Sự phân vai giữa DLinear và PatchTST]
+\begin{enumerate}
+  \item \textbf{DLinear dẫn đầu tuyệt đối về Test MSE và hiệu quả tài nguyên:} Trái với kỳ vọng ban đầu ở Proposal rằng PatchTST sẽ thắng mọi độ đo, thực nghiệm 3 seeds cho thấy DLinear đạt Test MSE thấp nhất trên cả 4 chân trời ($0{,}8127 \to 1{,}4767$) với phương sai cực nhỏ ($0{,}0017$--$0{,}0307$) và VRAM chỉ $46{,}19$--$66{,}19\,\text{MB}$ (tiết kiệm $20\text{--}29\times$ so với họ Transformer), tái khẳng định phát hiện của Zeng và cộng sự \cite{zeng2023dlinear}.
+  \item \textbf{PatchTST dẫn đầu tuyệt đối về Test MAE, bắt đỉnh và phân lớp AQI:} PatchTST đạt Test MAE thấp nhất ở cả 4 chân trời ($0{,}5819 \to 0{,}9247$) và giữ tỷ lệ bắt đỉnh PeakCap cao nhất mọi mốc ($72{,}76\%$ tại $H=24$ đến $51{,}58\%$ tại $H=192$, vượt DLinear từ $+2{,}9$ đến $+8{,}6$ điểm phần trăm).
+  \item \textbf{Hạn chế của LSTM trên 31 chiều:} Tại $H=24$, Test MSE của LSTM là $1{,}2418 \pm 0{,}1647$ (cao hơn DLinear $52{,}8\%$ và PatchTST $48{,}3\%$) do nút thắt cổ chai vector ẩn cuối 128 chiều gây quá khớp sớm.
+  \item \textbf{Hành vi của Informer:} Informer đạt SpikeMAE vật lý thấp nhất ở $H=48$ ($100{,}57\,\ugm$) và $H=192$ ($131{,}34\,\ugm$), nhưng lấy mẫu ngẫu nhiên trong pha huấn luyện ProbSparse khiến phương sai đa seed cao ở chân trời dài ($\text{std} = 0{,}1723$ ở $H=96$; $0{,}1605$ ở $H=192$).
+\end{enumerate}
+\end{keyfinding}
+
+Để lượng hóa giá trị vận hành thực tế trong cảnh báo sức khỏe cộng đồng, \cref{tab:ch4-trajectory-aqi} và \cref{fig:ch4-aqi-traj} đánh giá sai số vật lý (\ugm), phân lớp nhị phân Heavy Smog ($\ge\ug{150}$) và phân tầng 4 mức AQI tại các tầm nhìn ngắn hạn 6h, 12h, 24h trên toàn bộ 50.700 cửa sổ Test. Tại cả ba mốc 6h/12h/24h, PatchTST dẫn đầu toàn diện về MAE vật lý ($27{,}99 / 35{,}67 / 45{,}66\,\ugm$), RMSE vật lý ($46{,}64 / 58{,}28 / 71{,}02\,\ugm$), Precision Heavy Smog ($85{,}62\% / 81{,}32\% / 72{,}91\%$) và độ chính xác phân tầng AQI-4 ($71{,}02\% / 63{,}50\% / 53{,}64\%$, vượt DLinear $+5{,}8$ đến $+6{,}3$ điểm phần trăm). Tuy nhiên, DLinear lại giữ Recall Heavy Smog cao hơn ở tầm 6h ($79{,}99\%$ so với $73{,}22\%$) và 12h ($69{,}87\%$ so với $64{,}84\%$), củng cố khuyến nghị kết hợp hai kiến trúc trong cảnh báo sớm.
+
+\input{tables/tab_ch4_trajectory_aqi}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.82\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{confusion_matrix_aqi_4class.png}
+  \caption{Ma trận nhầm lẫn phân tầng 4 mức AQI ($<35$, $35\text{--}75$, $75\text{--}150$, $\ge \ug{150}$).}
+\end{subfigure}
+
+\vspace{6pt}
+\begin{subfigure}[t]{0.86\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{trajectory_24h_all_models.png}
+  \caption{Quỹ đạo dự báo vật lý 24h của 4 kiến trúc tại đỉnh ô nhiễm cực đoan.}
+\end{subfigure}
+\caption{Trực quan hóa đánh giá vận hành trên thang vật lý (\ugm) và ma trận nhầm lẫn 4 mức AQI (\code{model\_v3/outputs/reports/}).}
+\label{fig:ch4-aqi-traj}
+\end{figure}
+
+% ------------------------------------------------------------------------------
+\subsection{Đánh giá hiệu quả của tinh chỉnh cục bộ từng trạm (Station Fine-Tuning)}
+\label{subsec:ch4-finetuning}
+
+Nhằm kiểm chứng giả thuyết mở rộng (H4) rằng thích nghi cục bộ giúp các kiến trúc nắm bắt đặc thù vi khí hậu riêng của từng khu vực Bắc Kinh (nhóm nền ngoại ô phía Bắc so với nội đô/cửa ngõ phía Nam), nhóm tiến hành tinh chỉnh 48 mô hình chuyên biệt cho từng chân trời ($4\text{ mô hình} \times 12\text{ trạm} = 192$ checkpoint \code{.pt} bản v3) từ trọng số tiền huấn luyện toàn cục (\code{seed=42}), hoàn toàn không sử dụng tập Test để chọn chiến lược. Kết quả đối chứng Zero-shot (Trước FT) so với Fine-tuned (Sau FT) được tổng hợp tự động tại \cref{tab:ch4-finetune-summary} và trực quan hóa tại \cref{fig:ch4-finetune}; đồng thời \cref{tab:ch4-finetune-strategies} trình bày chi tiết thực nghiệm đối chứng 4 chiến lược Cách B tại $H=24$.
+
+\input{tables/tab_ch4_finetune_summary}
+\input{figures/fig_ch4_finetune}
+\input{tables/tab_ch4_finetune_strategies}
+
+Ba kết luận thực nghiệm sắc nét được rút ra từ bộ dữ liệu đối chứng 192 mô hình:
+\begin{enumerate}
+  \item \textbf{Hiệu quả phân hóa rõ rệt theo chân trời dự báo:} Tại chân trời ngắn $H=24$, các mô hình tiền huấn luyện toàn cục trên 12 trạm đã khai thác rất tốt quy luật tự hồi quy ngắn hạn nên biên độ cải thiện Test MSE khá hẹp (DLinear cải thiện $+0{,}28\%$ trên $6/12$ trạm; Informer cải thiện $6/12$ trạm và giảm $1{,}77\%$ MAE; trong khi các chiến lược mở khóa sâu dễ gây quá khớp cục bộ trên dữ liệu đơn trạm). Ngược lại, khi kéo dài chân trời sang trung và dài hạn ($H=48, 96, 192$), nơi đặc thù vi khí hậu địa phương chi phối mạnh mức nền và pha chuyển mùa, chiến lược \code{gradual\_unfreeze} phát huy hiệu quả đột phá.
+  \item \textbf{Informer và DLinear hưởng lợi mạnh nhất ở chân trời dài:} Với \code{gradual\_unfreeze}, \textbf{Informer} cải thiện tới \textbf{$+5{,}14\%$ MSE} ($1{,}1949 \to 1{,}1365$, $+3{,}80\%$ MAE) trên toàn bộ \textbf{12/12 trạm} ở $H=48$ và cải thiện \textbf{$+3{,}46\%$ MSE} ($1{,}4818 \to 1{,}4327$, $+5{,}83\%$ MAE) trên \textbf{11/12 trạm} ở $H=192$ — đưa Test MSE của Informer xuống $1{,}4327$, thấp nhất toàn bảng (vượt cả DLinear toàn cục $1{,}4767$ và PatchTST toàn cục $1{,}4902$). Song hành đó, \textbf{DLinear} cải thiện trên \textbf{10/12 trạm} ở $H=96$ ($+1{,}18\%$ MSE) và \textbf{12/12 trạm} ở $H=192$ ($+2{,}54\%$ MSE, $+3{,}65\%$ MAE); \textbf{PatchTST} cũng cải thiện $7/12$ trạm ở $H=192$ ($+0{,}76\%$ MSE, $+3{,}96\%$ MAE). Chi tiết từng trạm tại $H=192$ được trình bày ở \cref{tab:appc-ft-stations-h192} (Phụ lục C).
+  \item \textbf{So sánh 4 chiến lược Cách B tại $H=24$ (\cref{tab:ch4-finetune-strategies}):} Cơ chế chọn chiến lược thuần trên \code{balanced\_dev} bảo vệ an toàn mô hình trước quên thảm họa: \code{head\_only} thắng điểm validation trên $7/12$ trạm với Informer và $8/12$ trạm với PatchTST (nhanh gấp $\sim 1{,}5\text{--}2\times$ so với \code{lora\_l2sp}), trong khi trên LSTM — kiến trúc vốn dễ quá khớp — \code{lora\_l2sp} được chọn nhiều nhất ($7/12$ trạm) vì phạt L2-SP giữ trọng số ổn định sát mốc tiền huấn luyện.
+\end{enumerate}
+
+% ==============================================================================
+\section{Nghiên cứu cắt giảm (Ablation Studies)}
+\label{sec:ch4-ablations}
+
+\subsection{Ablation 1 — Đối sánh Đa biến (\texorpdfstring{$D=31$}{D=31}) và Đơn biến (\texorpdfstring{$D=1$}{D=1}) tại \texorpdfstring{$H=24$}{H=24}}
+\label{subsec:ch4-ablation1}
+
+Nhằm trả lời \textbf{RQ1}, Ablation 1 cô lập tác động của 30 đặc trưng ngoại sinh (10 biến khí tượng/khí thải + 4 Sin/Cos + 16 hướng gió One-Hot) bằng cách đối chứng trực tiếp $D=31$ và $D=1$ trên cả 4 kiến trúc qua 3 seeds (\cref{tab:ch4-ablation1} và \cref{fig:ch4-ablations}a).
+
+\input{tables/tab_ch4_ablation1}
+
+Kết quả tại \cref{tab:ch4-ablation1} xác nhận giả thuyết H1 kèm một điều kiện kiến trúc quan trọng: hai mô hình đứng đầu bảng đều cải thiện rõ rệt khi bổ sung 30 biến khí tượng và 16 phương vị gió — \textbf{DLinear} giảm \textbf{$3{,}98\%$ MSE} ($0{,}8465 \to 0{,}8127$) và $0{,}40\%$ MAE ($0{,}6067 \to 0{,}6042$), còn \textbf{PatchTST} giảm mạnh \textbf{$4{,}23\%$ MAE} ($0{,}6076 \to 0{,}5819$) cùng $0{,}44\%$ MSE ($0{,}8408 \to 0{,}8371$). Ngược lại, hai kiến trúc trộn kênh sớm là \textbf{LSTM} ($+30{,}40\%$ MSE, $+14{,}34\%$ MAE) và \textbf{Informer} ($+6{,}01\%$ MSE, $+2{,}18\%$ MAE) bị suy giảm khi tăng từ 1 lên 31 chiều do nhiễu chéo kênh từ 16 cột One-Hot hướng gió thưa.
+
+Đáng chú ý, đối chiếu với đợt thử nghiệm tiền kỳ chưa mã hóa 16 hướng gió và còn bật RevIN ($D=15$ trong \code{docs/reports/Ablation\_261116\_1112.md}), DLinear từng bị suy giảm tới $+30{,}40\%$ MSE khi chuyển đa biến. Sự đảo chiều từ $+30{,}40\%$ suy giảm sang $-3{,}98\%$ cải thiện trên bản chốt $D=31$ chứng minh rằng tín hiệu khí tượng chỉ phát huy tối đa giá trị khi kết hợp mã hóa hướng gió phân giải cao (16 phương vị), tắt RevIN và cô lập kênh chống nhiễu chéo.
+
+\subsection{Ablation 3 — Đánh giá vai trò cơ chế ProbSparse Attention trên Informer}
+\label{subsec:ch4-ablation3}
+
+Ablation 3 thay thế trực tiếp ProbSparse Self-Attention (\code{factor=5}, $\mathcal{O}(L\log L)$) bằng Full Self-Attention (\code{factor=96}, $\mathcal{O}(L^2)$) trên cùng kiến trúc Informer tại $H=96$ và $H=192$ (\cref{tab:ch4-ablation3} và \cref{fig:ch4-ablations}b).
+
+\input{tables/tab_ch4_ablation3}
+\input{figures/fig_ch4_ablations}
+
+Kết quả khẳng định giả thuyết H2 của \textbf{RQ2}: ProbSparse Attention không những không làm suy giảm độ chính xác mà còn giảm \textbf{$2{,}14\%$ RMSE} tại $H=96$ (MSE $1{,}5211 \to 1{,}4564$) và \textbf{$0{,}80\%$ RMSE} tại $H=192$ ($1{,}6210 \to 1{,}5970$), đồng thời tiết kiệm \textbf{$12{,}33\%$ VRAM} tại $H=96$ (giảm $177\,\text{MB}$) và \textbf{$9{,}52\%$ VRAM} tại $H=192$ (giảm $178\,\text{MB}$). Về thời gian huấn luyện, báo cáo ghi nhận trung thực rằng ở $H=96$ hai cơ chế gần tương đương ($190{,}6\,\text{s}$ so với $188{,}8\,\text{s}$, tỷ số $0{,}99\times$) do chi phí phụ trội của phép chọn \code{topk} khi chiều dài chuỗi $L=96$ còn nhỏ; lợi thế tốc độ $1{,}10\times$ ($220{,}5\,\text{s}$ so với $242{,}7\,\text{s}$) bắt đầu bộc lộ rõ ở $H=192$. Cơ chế lọc bỏ các truy vấn mờ nhạt bằng độ đo $\bar{M}$ đóng vai trò như một dạng điều chuẩn tự nhiên (\textit{implicit attention regularization}), ngăn mô hình phân tán trọng số vào các giờ khí tượng bình lặng.
+
+% ==============================================================================
+\section{Kết quả phân tích giải thích mô hình (Explainable AI)}
+\label{sec:ch4-xai}
+
+\subsection{Xếp hạng tầm quan trọng toàn cục của các yếu tố khí tượng (SHAP)}
+\label{subsec:ch4-shap}
+
+Mô-đun \code{SHAPExplainer} (\code{GradientExplainer}) được thực thi trên mô hình chốt PatchTST v3 ($H=24$, $L=96$, $D=31$, tập nền thuần Train với \code{bg\_stride=47}, $N=50$ cửa sổ Test). \cref{tab:ch4-shap-top12} (sinh tự động từ hai tệp JSON gốc) xếp hạng Top 12 đặc trưng có $\MeanOp(|\text{SHAP}|)$ cao nhất và đặt cạnh biên độ quy gán cục bộ $|\text{IG}|$ tại Smog Spikes.
+
+\input{tables/tab_ch4_shap_top12}
+
+Số liệu khẳng định câu trả lời cho \textbf{RQ3}: bên cạnh quán tính tự hồi quy của \code{pm2.5} ($0{,}01265$), hai vị trí kế tiếp không phải là các chất đồng phát thải mà là cặp biến nhiệt động khí quyển \textbf{\code{dewp}} ($0{,}00458$) và \textbf{\code{pres}} ($0{,}00404$), vượt trội so với \code{pm10} ($0{,}00162$), \code{no2} ($0{,}00120$), \code{o3} ($0{,}00116$) và \code{co} ($0{,}00095$). Khi gộp 31 biến về 4 nhóm miền khoa học, nhóm \textbf{Khí tượng \& Gió} chiếm tới $40{,}6\%$ tổng tầm quan trọng, vượt cả nhóm \textbf{Bụi tự hồi quy} ($35{,}4\%$), \textbf{Chu kỳ thời gian} ($14{,}0\%$) và \textbf{Khí phát thải} ($10{,}0\%$) — khớp chặt với phát hiện của Zhang và cộng sự \cite{zhang2017beijing}. Trên \cref{fig:ch4-shap}, đóng góp SHAP tập trung đậm đặc trong 24 giờ gần nhất ($t-24 \to t-1$), và biểu đồ beeswarm cho thấy rõ chiều tác động vật lý đối nghịch: tốc độ gió \code{wspm} cao mang SHAP âm (thổi sạch bụi), còn điểm sương \code{dewp} cao mang SHAP dương (tích tụ ẩm và sol khí thứ cấp).
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{shap_global_importance.png}
+  \caption{Xếp hạng tầm quan trọng toàn cục SHAP.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{shap_beeswarm_summary.png}
+  \caption{Chiều tác động dương/âm của các đặc trưng.}
+\end{subfigure}
+\vspace{4pt}
+\begin{subfigure}[t]{0.72\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{shap_temporal_profile.png}
+  \caption{Phân bố đóng góp quy gán SHAP theo trục 96 giờ lịch sử.}
+\end{subfigure}
+\caption{Kết quả giải thích toàn cục SHAP trên PatchTST đa biến bản v3 ($H=24$, $D=31$, \code{model\_v3/outputs/reports/}).}
+\label{fig:ch4-shap}
+\end{figure}
+
+\subsection{Phân tích cơ chế hình thành đỉnh ô nhiễm gắn với \code{dewp}, \code{pres} và \code{wd} (IG)}
+\label{subsec:ch4-ig}
+
+Để giải phẫu phản ứng của mạng trong các đợt ô nhiễm cực đoan, \code{IGExplainer} ($m=50$ bước Riemann từ điểm gốc $\Xmat' = \mathbf{0}_{96\times 31}$) được chạy trên \textbf{Cohort A} gồm $N=30$ cửa sổ Smog Spikes ($\PM > \ug{150}$) đối chứng $N=30$ cửa sổ bình thường ($\PM \le \ug{75}$). Sai số hội tụ tiên đề Bảo toàn đạt $\delta_{\text{Riemann}} = 3{,}24 \times 10^{-7}$ trên PatchTST v3 (và $2{,}51 \times 10^{-6}$ trên DLinear $H=24$), xác nhận độ chính xác số học cao của phép xấp xỉ tích phân đường.
+
+Như thể hiện tại \cref{tab:ch4-shap-top12} và \cref{fig:ch4-ig}, khi chuyển sang trạng thái Smog Spikes, biên độ quy gán $|\text{IG}|$ của các biến khí tượng tăng vọt mạnh hơn cả biến mục tiêu: trong khi \code{pm2.5} tăng $2{,}86\times$ (lên $0{,}03614$), cặp biến nhiệt động \textbf{\code{pres}} ($0{,}01479$, tăng \textbf{$3{,}66\times$}) và \textbf{\code{dewp}} ($0{,}01471$, tăng \textbf{$3{,}21\times$}) cùng các khí tiền chất \code{pm10} ($0{,}00868$, $5{,}36\times$), \code{co} ($0{,}00543$, $5{,}75\times$) bùng nổ mạnh mẽ, và hướng gió nổi bật nhất là \code{wd\_NE} ($0{,}00185$). Bản đồ nhiệt 96 giờ (\cref{fig:ch4-ig}b) chỉ ra các vệt quy gán mạnh của \code{dewp}, \code{pres} và trường gió xuất hiện sớm trong khung $t-36$ đến $t-6$ giờ trước đỉnh, đóng vai trò tín hiệu tiền khởi phát vật lý.
+
+Để kiểm chứng định lượng giá trị của tín hiệu khí tượng trên quy mô lớn tại vùng đỉnh (\textbf{Cohort B}, đối chứng đa biến vs. đơn biến cho \textbf{RQ3}), nhóm tách bạch minh bạch hai tập kiểm định lưu vết:
+\begin{itemize}
+  \item \textbf{Cohort B lưu trữ WP04 ($N=1.021$ cửa sổ Smog Spikes, checkpoint \code{seed=42}, \cref{fig:ch4-ig}c):} Tích hợp biến khí tượng cải thiện rõ nhất ở tầm $H=12$ giờ với mức giảm $2{,}75\%$ MAE ($87{,}00 \to 84{,}61\,\ugm$) và $2{,}83\%$ RMSE ($116{,}44 \to 113{,}15\,\ugm$).
+  \item \textbf{Cohort B bản chốt v3 canonical ($N=1.906$ cửa sổ có $\max_{h \le 24} y_h > \ug{150}$, checkpoint phục vụ \code{seed=1024} hiển thị trên XAI Lab):} Mức cải thiện đa biến thậm chí còn nổi bật hơn, đạt đỉnh tại $H=12$ giờ với mức giảm \textbf{$7{,}13\%$ MAE} ($81{,}47 \to 75{,}65\,\ugm$, giảm $5{,}82\,\ugm$) và \textbf{$4{,}31\%$ RMSE} ($106{,}37 \to 101{,}79\,\ugm$), duy trì lợi thế ở cả 6h ($-4{,}24\%$ MAE) và 24h ($-3{,}44\%$ MAE).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{ig_spike_vs_normal_comparison.png}
+  \caption{Đối chứng độ nhạy IG: Smog Spikes vs. ngày thường.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{ig_smog_spike_heatmap.png}
+  \caption{Bản đồ nhiệt IG 96 giờ tại đợt Smog Spike.}
+\end{subfigure}
+\vspace{4pt}
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{ig_temporal_attribution_curve.png}
+  \caption{Đường cong tích lũy quy gán theo độ trễ giờ.}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{rq3_multivariate_vs_univariate_mae.png}
+  \caption{Đối chứng RQ3: Đa biến vs. Đơn biến tại vùng đỉnh.}
+\end{subfigure}
+\caption{Giải phẫu cục bộ Integrated Gradients tại các đỉnh Smog Spikes và kiểm chứng định lượng RQ3 (\code{outputs/reports/}).}
+\label{fig:ch4-ig}
+\end{figure}
+
+% ==============================================================================
+\section{Đánh giá hiệu năng triển khai, kiểm thử hệ thống và minh họa ứng dụng}
+\label{sec:ch4-deployment}
+
+\subsection{Kiểm thử tự động và xác minh tương đương số học ONNX -- PyTorch}
+Trước khi phát hành lên môi trường sản xuất, toàn bộ 11 bộ kiểm thử tự động live (\code{pytest}) bao phủ tầng suy luận ONNX/PyTorch, REST API và các cổng V1, V2, V3, V6, V7 đạt \textbf{138/138 test pass} (0 failed, 0 skipped) trong $53{,}10$ giây. Ở khâu chuyển đổi ngoại tuyến (\code{prepare\_observatory\_assets.py}, thực thi 67 giây), bộ chuẩn hóa vật lý khớp ở mức sai số máy ($\max\Delta\mu = \max\Delta\sigma = 1{,}421\times 10^{-14}$). Toàn bộ \textbf{68/68 mô hình ONNX} (\code{opset=17}, tổng $103{,}17\,\text{MiB}$) vượt cổng tương đương số học V1 với sai lệch tối đa so với PyTorch chỉ $4{,}172\times 10^{-7}$ trong không gian Z-score (thấp hơn hai bậc so với ngưỡng $<10^{-4}$, tương đương $0{,}000034\,\ugm$). Cổng kiểm định trôi lệch (Drift Gate) chọn bộ thích ứng \code{FullKeyEq4ProbSparse} đạt $0{,}0\%$ drift trên toàn bộ 17/17 checkpoint Informer (\code{informer\_release\_blocked=False}); bộ đệm XAI đạt độ lệch tích lũy V3 chỉ $3{,}725\times 10^{-9}$. Kiểm định E2E ở tầng API giữa Cấp 1 (ONNX) và Cấp 2 (PyTorch), cũng như giữa Upload CSV thô và Replay trạm ($276{,}8345$ vs. $276{,}8345\,\ugm$), có sai khác tối đa ở sàn làm tròn $0{,}0001\,\ugm$, khẳng định không xảy ra chuẩn hóa kép.
+
+\subsection{Kết quả đo kiểm tải thực tế V6 trên hạ tầng VPS Production}
+Hiệu năng vận hành thực tế được kiểm định trực tiếp qua Nginx HTTPS tới \url{\LiveAppURL} bằng \code{scripts/benchmark\_runtime.py} trên VPS Ubuntu 24.04 (2 vCPU, $837\,\text{MiB}$ RAM, $1.023\,\text{MiB}$ Swap) đang chạy đồng thời hai dịch vụ khác (\cref{tab:ch4-vps-v6}). Nhờ Torch-Free Runtime và bộ đệm LRU \textit{evict-before-load}, đỉnh RAM tiến trình duy trì $239{,}07\,\text{MiB}$ và cgroup $220{,}25\,\text{MiB}$ ($0{,}0\,\text{MiB}$ swap cgroup), độ trễ suy luận PatchTST ($H=24$) đạt $311{,}27\,\text{ms}$ ấm, xử lý trọn vẹn 3 luồng CSV chunked song song, và khi nhận burst 6 client hỗn hợp, cổng \code{app-compute-gate} bảo vệ dịch vụ an toàn (5 HTTP 200, 1 HTTP 429, 0 lỗi 502/503) với RAM trống toàn máy luôn $\ge 429{,}0\,\text{MiB}$.
+
+\input{tables/tab_ch4_vps_v6}
+
+\subsection{Minh họa vận hành hệ thống Beijing \texorpdfstring{$\PM$}{PM2.5} Atmospheric Observatory}
+Bốn không gian làm việc vận hành trực tiếp trên nền ONNX Cấp 1 tại \url{\LiveAppURL} được minh họa tổng quan tại \cref{fig:ch4-observatory} (chi tiết ảnh toàn trang xem \cref{app:deployment}):
+\begin{itemize}
+  \item \textbf{Tab 1 — Map \& Forecast (\cref{fig:ch4-observatory}a):} Tại đỉnh đợt khói mù cực đoan EP01 (trạm \textit{Dongsi}, $t_0 = \text{28/01/2017 02:00 +08:00}$, trung bình vùng $607{,}0\,\ugm$, quan trắc Dongsi $646{,}0\,\ugm$), PatchTST ($H=24$, ONNX) dự báo đỉnh $464{,}5\,\ugm$ đạt $\text{MAE}=80{,}06\,\ugm$ và $\text{RMSE}=99{,}89\,\ugm$ trên đủ 24/24 giờ quan trắc thật, kèm bản đồ nội suy gió IDW 12 trạm.
+  \item \textbf{Tab 2 — XAI Lab (\cref{fig:ch4-observatory}b):} Minh bạch hồ sơ kiểm toán WP04, phân tách Cohort A ($30+30$) và Cohort B ($1.906$ cửa sổ đỉnh v3), bảng định lượng RQ3, SHAP Top 15/31 đặc trưng và bản đồ nhiệt IG tương tác.
+  \item \textbf{Tab 3 — Model Arena (\cref{fig:ch4-observatory}c):} Trực quan hóa đường cong sai số 4 kiến trúc kèm thanh sai số 3 seeds qua $\HorizonSet$ ở cả thang Z-score lẫn thang vật lý, đi kèm tham số, thời gian và VRAM.
+  \item \textbf{Tab 4 — CSV Sandbox (\cref{fig:ch4-observatory}d):} Kéo--thả tệp CSV với trần bảo vệ ($5{,}00\,\text{MiB}$, $50.000$ dòng, $40$ cột), kiểm toán \code{PRSAValidator}, cổng nhân quả $\le t_0$ và nút nạp nhanh mẫu PRSA thực tế.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[t]{0.96\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.98\linewidth]{tab1_map_crop.png}}
+  \caption{Tab 1 -- Map \& Forecast (đợt EP01, trạm Dongsi, $t_0 = \text{28/01/2017 02:00 +08:00}$).}
+\end{subfigure}
+
+\vspace{8pt}
+\begin{subfigure}[t]{0.96\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.98\linewidth]{tab2_xai_crop.png}}
+  \caption{Tab 2 -- XAI Lab (Hồ sơ kiểm toán WP04, phân tách Cohort A/B và bảng định lượng RQ3).}
+\end{subfigure}
+\caption{Minh họa vận hành bốn phân hệ giao diện của \textit{Beijing $\PM$ Atmospheric Observatory} trên môi trường VPS Production ONNX Cấp 1 (\url{\LiveAppURL}) — phần 1/2: Tab 1 và Tab 2.}
+\label{fig:ch4-observatory}
+\end{figure}
+
+\begin{figure}[htbp]
+\ContinuedFloat
+\centering
+\begin{subfigure}[t]{0.96\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.98\linewidth]{tab3_arena_crop.png}}
+  \caption{Tab 3 -- Model Arena (so sánh đường cong sai số 4 kiến trúc qua $\HorizonSet$ kèm thanh sai số 3 seeds).}
+\end{subfigure}
+
+\vspace{8pt}
+\begin{subfigure}[t]{0.96\textwidth}
+  \centering
+  \fbox{\includegraphics[width=0.98\linewidth]{tab4_sandbox_crop.png}}
+  \caption{Tab 4 -- CSV Sandbox (kiểm toán chất lượng \code{PRSAValidator} và cổng nhân quả $\le t_0$).}
+\end{subfigure}
+\caption[]{Minh họa vận hành bốn phân hệ giao diện của \textit{Beijing $\PM$ Atmospheric Observatory} (tiếp theo, phần 2/2: Tab 3 và Tab 4).}
+\end{figure}

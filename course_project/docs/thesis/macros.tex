@@ -1,0 +1,40 @@
+% ==============================================================================
+% macros.tex — MACRO KÝ HIỆU TOÁN HỌC, ĐƠN VỊ VÀ THUẬT NGỮ THỐNG NHẤT
+% ==============================================================================
+
+% Chất ô nhiễm & đơn vị vật lý
+\newcommand{\PM}{\text{PM}_{2.5}}
+\newcommand{\PMten}{\text{PM}_{10}}
+\newcommand{\SOtwo}{\text{SO}_{2}}
+\newcommand{\NOtwo}{\text{NO}_{2}}
+\newcommand{\Othree}{\text{O}_{3}}
+\newcommand{\ugm}{\unit{\micro\gram\per\cubic\meter}}
+\newcommand{\ugmsq}{\unit{(\micro\gram\per\cubic\meter)^2}}
+\newcommand{\ug}[1]{\qty{#1}{\micro\gram\per\cubic\meter}}
+\newcommand{\ms}[1]{\qty{#1}{\meter\per\second}}
+
+% Biểu diễn toán học chuỗi thời gian
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Xmat}{\mathbf{X}}
+\newcommand{\Yhat}{\hat{\mathbf{Y}}}
+\newcommand{\Ytrue}{\mathbf{Y}}
+\newcommand{\yhat}{\hat{y}}
+\newcommand{\zhat}{\hat{z}}
+\newcommand{\HorizonSet}{H \in \{24, 48, 96, 192\}}
+\newcommand{\SeedSet}{\{42, 1024, 2026\}}
+\newcommand{\PeakLoss}{\mathcal{L}_{\text{PeakShape}}}
+\newcommand{\ReLU}{\operatorname{ReLU}}
+\newcommand{\Softmax}{\operatorname{Softmax}}
+\newcommand{\AvgPool}{\operatorname{AvgPool}}
+\newcommand{\Pad}{\operatorname{Pad}}
+\newcommand{\Concat}{\operatorname{Concat}}
+\newcommand{\MeanOp}{\operatorname{mean}}
+
+% Tên tệp & định danh mã nguồn an toàn (tự ngắt dòng sạch)
+\newcommand{\code}[1]{\texttt{\nolinkurl{#1}}}
+
+% Căn cột bảng tabularx
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}

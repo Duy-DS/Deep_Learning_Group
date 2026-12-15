@@ -1,0 +1,305 @@
+% ==============================================================================
+% chapters/ch1_theory.tex — CHƯƠNG 1: CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ NỀN TẢNG
+% ==============================================================================
+\chapter{CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ NỀN TẢNG}
+\label{ch:theory}
+
+\section{Đặc trưng chuỗi thời gian khí tượng và bài toán dự báo \texorpdfstring{$\PM$}{PM2.5} đa biến}
+\label{sec:ch1-problem}
+
+\subsection{Bản chất vật lý--thống kê của chuỗi nồng độ \texorpdfstring{$\PM$}{PM2.5} đô thị}
+
+Chuỗi thời gian nồng độ bụi mịn $\PM$ tại khu vực đô thị như Bắc Kinh không phải là một quá trình tuyến tính dừng đơn giản mà mang đồng thời bốn đặc tính thách thức đối với mọi phương pháp học máy:
+\begin{enumerate}
+  \item \textbf{Tính bất đối xứng mùa vụ và không dừng (Non-stationarity):} Nồng độ $\PM$ biến động mạnh giữa mùa Hè mưa nhiều (nền thấp, phương sai nhỏ) và mùa Đông sưởi ấm bằng nhiên liệu hóa thạch kết hợp nghịch nhiệt bức xạ (phương sai cao gấp 3--4 lần, nhiều đợt khói mù vượt $\ug{300}$--$\ug{600}$).
+  \item \textbf{Phân phối lệch phải đuôi dày (Heavy-tailed Smog Spikes):} Phần lớn các giờ trong năm có nồng độ dưới $\ug{75}$, nhưng các đợt bùng phát ô nhiễm nghiêm trọng ($\PM \ge \ug{150}$) mới là đối tượng cần cảnh báo chính xác nhất cho sức khỏe cộng đồng \cite{mep2012gb3095,mep2012hj633}. Các mô hình tối ưu thuần sai số bình phương (MSE) dễ bị chi phối bởi nền thấp và làm phẳng đỉnh cực đoan.
+  \item \textbf{Hiện tượng nhiễu khí tượng (Meteorological Confounding):} Zhang và cộng sự \cite{zhang2017beijing} chứng minh hơn 70\% biến thiên $\PM$ tại Bắc Kinh chịu sự điều tiết trực tiếp của điều kiện khí tượng: nhiệt độ điểm sương (\code{dewp}) kiểm soát độ ẩm tương đối và tốc độ hình thành sol khí thứ cấp; áp suất khí quyển (\code{pres}) phản ánh các hệ thống áp cao mùa đông duy trì lớp nghịch nhiệt giữ bụi sát mặt đất; tốc độ và hướng gió (\code{wspm}, \code{wd}) quyết định cơ chế khuếch tán (gió lạnh Tây Bắc sạch) hoặc vận chuyển bụi từ hành lang công nghiệp phía Nam lên lòng chảo Bắc Kinh.
+  \item \textbf{Tính không đồng nhất không gian giữa các trạm quan trắc:} Dù cùng thuộc vùng thủ đô, các trạm nền ngoại ô phía Bắc (như \textit{Dingling, Huairou, Changping}) có phân phối và động học khác biệt rõ rệt so với các trạm nội đô và cửa ngõ phía Nam (như \textit{Dongsi, Wanshouxigong, Nongzhanguan}).
+\end{enumerate}
+
+\subsection{Phát biểu toán học bài toán dự báo đa bước trực tiếp (LSTF)}
+
+Xét mạng lưới gồm $M = 12$ trạm quan trắc độc lập. Tại mỗi trạm $m \in \{1, \dots, M\}$ và thời điểm phát dự báo $t_0$, dữ liệu quan sát quá khứ trong cửa sổ độ dài $L = 96$ giờ được biểu diễn bởi ma trận đa biến:
+\begin{equation}
+  \Xmat_{t_0}^{(m)} = \begin{bmatrix} \mathbf{x}_{t_0 - L + 1}^{(m)} & \mathbf{x}_{t_0 - L + 2}^{(m)} & \cdots & \mathbf{x}_{t_0}^{(m)} \end{bmatrix}^\top \in \R^{L \times D},
+  \label{eq:ch1-input-window}
+\end{equation}
+trong đó mỗi vector $\mathbf{x}_t^{(m)} \in \R^D$ chứa giá trị lịch sử của biến mục tiêu $\PM$ (tại chỉ số kênh $0$) cùng $D-1$ biến ngoại sinh ($D = 31$ ở chế độ đa biến và $D = 1$ ở chế độ đơn biến). Bài toán dự báo chuỗi thời gian tầm dài (\textit{Long-Sequence Time-Series Forecasting} -- LSTF) tìm ánh xạ tham số $F_{\theta}: \R^{B \times L \times D} \to \R^{B \times H \times 1}$ sinh đồng thời toàn bộ $H$ bước dự báo tương lai của nồng độ $\PM$ trong một lượt lan truyền thuận (\textit{direct multi-horizon forecasting}):
+\begin{equation}
+  \Yhat_{t_0}^{(m)} = F_{\theta}\!\left(\Xmat_{t_0}^{(m)}\right) = \bigl[\yhat_{t_0+1}^{(m)},\, \yhat_{t_0+2}^{(m)},\, \dots,\, \yhat_{t_0+H}^{(m)}\bigr]^\top \in \R^{H \times 1}, \qquad \HorizonSet.
+  \label{eq:ch1-direct-forecast}
+\end{equation}
+So với chiến lược tự hồi quy từng bước (\textit{iterative autoregressive decoding}), dự báo trực tiếp theo \cref{eq:ch1-direct-forecast} loại bỏ hiện tượng tích lũy sai số phơi nhiễm (\textit{exposure bias}) khi kéo dài chân trời lên 4--8 ngày, đồng thời bảo đảm mọi kiến trúc (LSTM, DLinear, Informer, PatchTST) tuân thủ chung một hợp đồng tensor duy nhất.
+
+% ==============================================================================
+\section{Các kiến trúc học sâu trong dự báo chuỗi thời gian dài hạn}
+\label{sec:ch1-models}
+
+\subsection{Mô hình hồi quy chuỗi LSTM và kiến trúc phân rã tuyến tính DLinear}
+\label{subsec:ch1-baseline}
+
+Trước khi đi vào các kiến trúc Transformer cải tiến, đề tài lựa chọn hai mô hình cơ sở (Baseline) đại diện cho hai triết lý mô hình hóa chuỗi thời gian đối lập: \textbf{LSTM} đại diện cho họ mạng hồi quy xử lý tuần tự từng bước thời gian thông qua trạng thái nhớ ẩn, còn \textbf{DLinear} đại diện cho họ mô hình tuyến tính nông dựa trên phân rã xu hướng -- mùa vụ. Việc đặt hai mô hình này làm mốc đối chứng cho phép kiểm chứng trực tiếp phản biện của Zeng và cộng sự \cite{zeng2023dlinear} rằng các mô hình tuyến tính đơn giản có thể cạnh tranh, thậm chí vượt qua nhiều biến thể Transformer trong bài toán LSTF. Cả hai mô hình đều kế thừa lớp cơ sở \code{BaseTimeSeriesModel} và tuân thủ cùng hợp đồng tensor $\Xmat \in \R^{B \times L \times D} \to \Yhat \in \R^{B \times H \times 1}$ với $L = 96$ giờ và $D \in \{1, 31\}$.
+
+\paragraph{a) Mạng bộ nhớ dài -- ngắn hạn LSTM \cite{hochreiter1997lstm}.}
+Mạng LSTM khắc phục hiện tượng tiêu biến đạo hàm của mạng hồi quy RNN truyền thống \cite{pascanu2013rnn} bằng cách bổ sung trạng thái ô nhớ $\mathbf{c}_t$ được điều tiết bởi ba cổng phi tuyến: cổng quên $\mathbf{f}_t$ quyết định lượng thông tin quá khứ giữ lại, cổng vào $\mathbf{i}_t$ kiểm soát thông tin mới $\tilde{\mathbf{c}}_t$ ghi vào ô nhớ, và cổng ra $\mathbf{o}_t$ điều chỉnh phần ô nhớ phát ra thành trạng thái ẩn $\mathbf{h}_t$. Tại mỗi bước giờ $t \in \{1, \dots, L\}$, vector đặc trưng $\mathbf{x}_t \in \R^D$ được kết hợp với trạng thái ẩn $\mathbf{h}_{t-1}$ theo hệ phương trình cổng:
+\begin{align}
+  \mathbf{f}_t &= \sigma(\mathbf{W}_f \mathbf{x}_t + \mathbf{U}_f \mathbf{h}_{t-1} + \mathbf{b}_f), &
+  \mathbf{i}_t &= \sigma(\mathbf{W}_i \mathbf{x}_t + \mathbf{U}_i \mathbf{h}_{t-1} + \mathbf{b}_i), \nonumber \\
+  \tilde{\mathbf{c}}_t &= \tanh(\mathbf{W}_c \mathbf{x}_t + \mathbf{U}_c \mathbf{h}_{t-1} + \mathbf{b}_c), &
+  \mathbf{o}_t &= \sigma(\mathbf{W}_o \mathbf{x}_t + \mathbf{U}_o \mathbf{h}_{t-1} + \mathbf{b}_o), \label{eq:ch1-lstm-gates} \\
+  \mathbf{c}_t &= \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot \tilde{\mathbf{c}}_t, &
+  \mathbf{h}_t &= \mathbf{o}_t \odot \tanh(\mathbf{c}_t), \nonumber
+\end{align}
+trong đó $\sigma(\cdot)$ là hàm sigmoid, $\tanh(\cdot)$ là tang hyperbolic, $\odot$ là phép nhân từng phần tử (Hadamard), $\mathbf{W}_{\bullet} \in \R^{d_h \times D}$, $\mathbf{U}_{\bullet} \in \R^{d_h \times d_h}$ và $\mathbf{b}_{\bullet} \in \R^{d_h}$ là các tham số học được với $d_h$ là số chiều trạng thái ẩn. Nhờ đường truyền gần tuyến tính qua ô nhớ $\mathbf{c}_t$ (đặc biệt khi $\mathbf{f}_t \approx \mathbf{1}$), gradient có thể lan truyền ngược qua nhiều bước thời gian mà không suy giảm theo cấp số nhân.
+
+Trong mã nguồn (\code{src/models/lstm.py}), lớp \code{LSTMModel} xếp chồng $N_l = 2$ tầng LSTM (\textit{Stacked LSTM}) với dropout \cite{srivastava2014dropout} áp dụng giữa hai tầng. Sau khi duyệt hết cửa sổ 96 giờ, trạng thái ẩn của tầng trên cùng tại bước cuối $\mathbf{h}_L^{(2)}$ được chiếu tuyến tính trực tiếp sang toàn bộ $H$ bước dự báo:
+\begin{align}
+  \Yhat &= \bigl(\mathbf{W}_p \mathbf{h}_L^{(2)} + \mathbf{b}_p\bigr) \in \R^{B \times H} \longrightarrow \R^{B \times H \times 1}, \nonumber \\
+  P_{\text{LSTM}} &= \sum_{l=1}^{N_l} 4\bigl[d_h(d_l + d_h) + 2d_h\bigr] + (d_h + 1)H,
+  \label{eq:ch1-lstm-params}
+\end{align}
+với $d_1 = D$ và $d_{l>1} = d_h$. Với $d_h = 128$, $N_l = 2$, $D = 31$ và $H = 24$, \cref{eq:ch1-lstm-params} cho $P_{\text{LSTM}} = 82.432 + 132.096 + 3.096 = 217.624$ tham số (tăng lên $220.720$; $226.912$ và $239.296$ tham số tại $H = 48, 96, 192$), khớp chính xác tuyệt đối với cột \code{trainable\_params} trong nhật ký thực nghiệm bản v3. Trọng số các ma trận \code{weight\_ih}, \code{weight\_hh} và lớp chiếu khởi tạo theo phân phối Xavier Uniform, bias bằng $0$, riêng bias cổng quên đặt bằng $1{,}0$ nhằm khuyến khích mạng ghi nhớ dài hơn ở giai đoạn đầu huấn luyện. Hạn chế cố hữu của LSTM trong bài toán LSTF gồm: (i) xử lý tuần tự $\mathcal{O}(L)$ không thể song song hóa theo trục thời gian; (ii) toàn bộ $96 \times 31 = 2.976$ giá trị đầu vào bị nén vào một vector ẩn duy nhất 128 chiều (nút thắt cổ chai thông tin); và (iii) dễ quá khớp trên 31 kênh đầu vào.
+
+\paragraph{b) Kiến trúc phân rã tuyến tính DLinear \cite{zeng2023dlinear}.}
+DLinear xuất phát từ quan sát rằng cơ chế tự chú ý vốn bất biến hoán vị (\textit{permutation-invariant}) dễ làm mất thông tin trật tự thời gian, trong khi một phép chiếu tuyến tính trực tiếp từ $L$ bước quá khứ sang $H$ bước tương lai lại bảo toàn trọn vẹn trật tự này. Mô hình gồm hai giai đoạn. Giai đoạn thứ nhất phân rã chuỗi đầu vào thành thành phần xu hướng (\textit{trend}, $\Xmat_T$) và thành phần mùa vụ -- dao động ngắn hạn (\textit{seasonal}, $\Xmat_S$) bằng bộ lọc trung bình trượt kích thước $k$:
+\begin{equation}
+  \Xmat_T = \AvgPool_k\!\bigl(\Pad_{(k-1)/2}(\Xmat)\bigr), \qquad
+  \Xmat_S = \Xmat - \Xmat_T, \qquad
+  \Xmat, \Xmat_T, \Xmat_S \in \R^{L \times D}.
+  \label{eq:ch1-dlinear-decomp}
+\end{equation}
+Phép đệm $\Pad$ lặp lại giá trị đầu và cuối chuỗi $(k - 1)/2$ lần ở mỗi phía thay vì đệm số $0$, giúp chuỗi xu hướng giữ nguyên độ dài $L$ và không bị kéo lệch về $0$ ở hai biên. Dự án chọn $k = 25$ — số lẻ nhỏ nhất bao trọn chu kỳ ngày đêm 24 giờ — để $\Xmat_T$ phản ánh mức nền ô nhiễm theo ngày, còn $\Xmat_S$ giữ lại dao động nội ngày. Giai đoạn thứ hai áp dụng hai lớp tuyến tính dùng chung theo trục thời gian cho từng kênh $d \in \{1, \dots, D\}$, sau đó một lớp chiếu kênh tổng hợp $D$ chuỗi dự báo về duy nhất kênh đích $\PM$:
+\begin{align}
+  \hat{\mathbf{z}}_d &= \mathbf{W}_S \mathbf{x}_{S,d} + \mathbf{b}_S + \mathbf{W}_T \mathbf{x}_{T,d} + \mathbf{b}_T \in \R^H, \nonumber \\
+  \hat{\mathbf{y}} &= \sum_{d=1}^{D} w_d \hat{\mathbf{z}}_d + b_D \in \R^H, \qquad
+  P_{\text{DLinear}} = 2(LH + H) + (D + 1),
+  \label{eq:ch1-dlinear-proj}
+\end{align}
+trong đó $\mathbf{W}_S, \mathbf{W}_T \in \R^{H \times L}$. Với $L = 96$, $H = 24$ và $D = 31$, DLinear chỉ có $2 \times (96 \times 24 + 24) + 32 = 4.688$ tham số, ít hơn LSTM khoảng 46 lần ($9.344$; $18.656$ và $37.280$ tham số tại $H = 48, 96, 192$). Độ phức tạp là $\mathcal{O}(L \cdot H \cdot D)$ và song song hóa hoàn toàn. Đổi lại, DLinear thuần tuyến tính nên không biểu diễn được tương tác phi tuyến bậc cao giữa các biến khí tượng. \cref{tab:ch1-baseline-compare} tổng hợp đặc tính của hai mô hình cơ sở.
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh đặc tính kiến trúc và độ phức tạp giữa hai mô hình cơ sở LSTM và DLinear.}
+\label{tab:ch1-baseline-compare}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm} Y Y@{}}
+\toprule
+\textbf{Tiêu chí so sánh} & \textbf{LSTM} \cite{hochreiter1997lstm} & \textbf{DLinear} \cite{zeng2023dlinear} \\
+\midrule
+Nguyên lý mô hình hóa & Hồi quy phi tuyến tuần tự qua trạng thái ẩn và ô nhớ có cổng & Phân rã xu hướng -- mùa vụ ($k=25$), chiếu tuyến tính trực tiếp $L \to H$ \\
+Xử lý trục thời gian & Duyệt tuần tự $t = 1 \dots 96$, chỉ giữ $\mathbf{h}_L^{(2)}$ ở bước cuối & Ánh xạ đồng thời 96 bước bằng hai ma trận $\R^{H \times L}$ \\
+Xử lý đa biến & Trộn kênh ngay từ đầu vào ($\mathbf{W}\mathbf{x}_t$, $\mathbf{x}_t \in \R^{31}$) & Chiếu thời gian dùng chung theo từng kênh, trộn kênh ở lớp cuối $D \to 1$ \\
+Độ phức tạp thời gian & $\mathcal{O}\bigl(L \cdot d_h (D + d_h)\bigr)$, tuần tự theo $L$ & $\mathcal{O}(L \cdot H \cdot D)$, song song hóa hoàn toàn \\
+Số tham số ($D=31$) & $217.624$ ($H=24$) $\to$ $239.296$ ($H=192$) & $4.688$ ($H=24$) $\to$ $37.280$ ($H=192$) \\
+Cấu hình chạy v3 & \code{hidden\_size=128}, \code{num\_layers=2}, \code{dropout=0,35} & \code{kernel\_size=25}, chiếu kênh \code{Linear(31 -> 1)} \\
+Ưu điểm / hạn chế & Học quan hệ phi tuyến; dễ quá khớp sớm, nút thắt vector ẩn, phương sai đa seed lớn & Siêu nhẹ, hội tụ ổn định, phương sai nhỏ; không biểu diễn được tương tác phi tuyến \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Kiến trúc Informer (ProbSparse Self-Attention \& Generative Decoder)}
+\label{subsec:ch1-informer}
+
+Mô hình Transformer tiêu chuẩn \cite{vaswani2017attention} sở hữu năng lực mạnh trong việc nắm bắt phụ thuộc tầm xa nhờ cơ chế tự chú ý (Self-Attention), nhưng khi áp dụng trực tiếp vào LSTF lại vấp phải ba nút thắt: (1) độ phức tạp tính toán và bộ nhớ bậc hai $\mathcal{O}(L^2)$; (2) nút thắt bộ nhớ khi xếp chồng nhiều tầng Encoder; và (3) tốc độ suy luận chậm kèm tích lũy sai số khi giải mã tự hồi quy từng bước. Kiến trúc \textbf{Informer} \cite{zhou2021informer} khắc phục đồng bộ các điểm nghẽn này qua ba cơ chế cốt lõi.
+
+\paragraph{a) Biểu diễn đầu vào (Value Embedding \& Positional Embedding).}
+Tensor chuỗi thời gian đầu vào $\Xmat \in \R^{B \times L \times D}$ ($L=96$, $D=31$) được ánh xạ sang không gian ẩn chiều $d_{\text{model}}$ thông qua tích chập một chiều (\code{Conv1D}, kernel bằng 3) kết hợp mã hóa vị trí hình sin cố định:
+\begin{align}
+  \mathrm{PE}(\text{pos}, 2i) &= \sin\!\left(\frac{\text{pos}}{10000^{2i/d_{\text{model}}}}\right), \qquad
+  \mathrm{PE}(\text{pos}, 2i+1) = \cos\!\left(\frac{\text{pos}}{10000^{2i/d_{\text{model}}}}\right), \label{eq:ch1-informer-pe} \\
+  \Xmat_{\text{emb}} &= \operatorname{Dropout}\bigl(\operatorname{Conv1D}_{\text{value}}(\Xmat) + \mathrm{PE}(L)\bigr) \in \R^{B \times L \times d_{\text{model}}}. \label{eq:ch1-informer-emb}
+\end{align}
+
+\paragraph{b) Cơ chế chú ý thưa ProbSparse Self-Attention — Độ phức tạp $\mathcal{O}(L \log L)$.}
+Phân tích thực nghiệm cho thấy phân phối trọng số tự chú ý trên chuỗi thời gian thực có tính đuôi dài: chỉ một số ít truy vấn đóng góp trọng số chi phối (\textit{active queries}), còn đa số tạo phân phối gần đều (\textit{lazy queries}). Thay vì tính trọn vẹn tích vô hướng $\mathbf{Q}\mathbf{K}^\top$ tốn $\mathcal{O}(L_Q L_K)$, Informer xấp xỉ phân kỳ Kullback--Leibler giữa phân phối chú ý của truy vấn $\mathbf{q}_i$ và phân phối đều bằng độ đo thưa thớt $\bar{M}$ trên một tập con gồm $U_{\text{part}} = \min(c \lceil \ln L_K \rceil, L_K)$ khóa lấy mẫu:
+\begin{align}
+  \bar{M}(\mathbf{q}_i, \mathbf{K}_{\text{sample}}) &= \max_{j}\!\left(\frac{\mathbf{q}_i \mathbf{k}_j^\top}{\sqrt{d}}\right) - \frac{1}{U_{\text{part}}}\sum_{j=1}^{U_{\text{part}}} \frac{\mathbf{q}_i \mathbf{k}_j^\top}{\sqrt{d}}, \label{eq:ch1-probsparse-m} \\
+  \operatorname{Attention}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) &= \Softmax\!\left(\frac{\bar{\mathbf{Q}}\mathbf{K}^\top}{\sqrt{d}}\right)\mathbf{V}, \label{eq:ch1-probsparse-attn}
+\end{align}
+trong đó $c$ là hệ số lấy mẫu (\code{factor = 5}), $\bar{\mathbf{Q}}$ là ma trận thưa chỉ giữ $u = \min(c \lceil \ln L_Q \rceil, L_Q)$ truy vấn có $\bar{M}$ lớn nhất qua toán tử \code{topk}. Với $L_Q - u$ truy vấn mờ nhạt còn lại, ngữ cảnh đầu ra được điền bằng trung bình ma trận giá trị $\mathbf{V}$, đưa chi phí thời gian và bộ nhớ về $\mathcal{O}(L \ln L)$. Trong cài đặt thực tế (\code{src/models/informer.py}), khi đánh giá (\code{deterministic\_eval = True}), độ đo $\bar{M}$ được tính tất định trên toàn bộ khóa (\code{FullKeyEq4ProbSparse}) bằng phép \code{gather}/\code{scatter}, vừa triệt tiêu nhiễu ngẫu nhiên lúc suy luận vừa tương thích 100\% với ONNX \code{opset=17}.
+
+\paragraph{c) Tinh gọn Encoder và Bộ giải mã sinh một bước (Generative Decoder).}
+Trong thiết kế nguyên bản cho chuỗi cực dài ($L \ge 336$), Informer đặt khối chưng cất (\code{Conv1d + ELU + MaxPool1d} stride 2) giữa các tầng Encoder. Tuy nhiên, với cửa sổ lịch sử $L = 96$ giờ và đặc tính bùng phát đột biến theo từng giờ của $\PM$ Bắc Kinh, việc gộp thô dễ làm mờ ranh giới pha tăng đột ngột cận đỉnh ($t-6$ đến $t-1$). Do đó, nhóm tinh gọn nhánh Encoder còn $e_{\text{layers}}=2$, $d_{\text{model}}=128$, $n_{\text{heads}}=4$, $d_{\text{ff}}=256$ kết hợp ProbSparse và giữ nguyên độ phân giải theo từng giờ — giảm số tham số từ khoảng $10{,}53$ triệu xuống còn $483.841$ ($H=24$) đến $505.345$ ($H=192$) tham số (gần $21\times$) để chống quá khớp. Ở nhánh giải mã, Generative Style Decoder sinh đồng thời cả $H$ bước tương lai trong một lượt lan truyền thuận từ đoạn ngữ cảnh gần nhất $L_{\text{label}} = 48$ giờ ghép cùng phần đệm $H$ bước $0$:
+\begin{align}
+  \Xmat_{\text{dec}} &= \Concat\!\bigl(\Xmat_{\text{token}} \in \R^{B \times L_{\text{label}} \times D},\; \mathbf{0} \in \R^{B \times H \times D}\bigr) \in \R^{B \times (L_{\text{label}} + H) \times D}, \label{eq:ch1-informer-dec} \\
+  \Yhat &= \operatorname{Projection}\!\Bigl(\operatorname{Decoder}\bigl(\Xmat_{\text{dec\_emb}}, \mathbf{H}_{\text{enc}}, \mathcal{M}_{\text{causal}}\bigr)[:,\, -H:,\, :]\Bigr) \in \R^{B \times H \times 1}, \label{eq:ch1-informer-out}
+\end{align}
+trong đó mặt nạ nhân quả $\mathcal{M}_{\text{causal}}$ ngăn tuyệt đối mọi vị trí thời gian nhìn thấy thông tin tương lai.
+
+% ------------------------------------------------------------------------------
+\subsection{Kiến trúc PatchTST (Patching \& Channel-Independence)}
+\label{subsec:ch1-patchtst}
+
+Khác với Informer xử lý từng điểm thời gian đơn lẻ (\textit{point-wise token}), \textbf{PatchTST} \cite{nie2023patchtst} tái thiết kế biểu diễn đầu vào cho Transformer dựa trên hai nguyên lý nền tảng:
+
+\paragraph{a) Nguyên lý Độc lập kênh (Channel-Independence).}
+Trong dữ liệu đa biến khí tượng $D = 31$, các kênh mang quy luật vật lý, thang đo và độ thưa rất khác nhau ($\PM$ tự hồi quy mạnh, lượng mưa thưa, 16 cột hướng gió One-Hot nhị phân). Các kiến trúc trộn kênh sớm (\textit{channel-mixing}) dễ học phải tương quan giả giữa các kênh trên tập Train. PatchTST tách các kênh vật lý liên tục đi qua cùng một mạng Transformer Encoder dùng chung trọng số, vừa nhân nhiều lần số chuỗi huấn luyện hiệu dụng vừa ngăn nhiễu chéo lan truyền sớm; tín hiệu khí tượng ngoại sinh chỉ được hợp nhất có kiểm soát ở tầng \code{exo\_fusion} mức patch trước đầu dự báo (\code{src/models/patchtst.py}).
+
+\paragraph{b) Cơ chế Phân mảnh chuỗi thời gian (Time-Series Patching).}
+Một điểm đo $\PM$ đơn lẻ chứa rất ít ngữ nghĩa so với đoạn biến thiên liên tục kéo dài nhiều giờ. PatchTST dùng toán tử trượt cửa sổ cục bộ (\code{unfold}) với độ dài mảnh $P$ (\code{patch\_len}) và bước nhảy $S$ (\code{stride}) để tạo $N_p$ mảnh (patches):
+\begin{align}
+  N_p &= \left\lfloor \frac{L - P}{S} \right\rfloor + 1 = \left\lfloor \frac{96 - 12}{6} \right\rfloor + 1 = 15\text{ patches}, \label{eq:ch1-patch-num} \\
+  \mathbf{Z}^{(i)} &= \operatorname{Encoder}\!\bigl(\mathbf{W}_p \cdot \operatorname{Patch}(\mathbf{x}^{(i)}) + \mathbf{W}_{\text{pos}}\bigr) \in \R^{N_p \times d_{\text{model}}}, \qquad i = 1, \dots, C_{\text{cont}}, \label{eq:ch1-patch-enc} \\
+  \Yhat_{\PM} &= \operatorname{Head}\!\Bigl(\operatorname{Flatten}\bigl(\operatorname{ExoFusion}(\mathbf{Z})\bigr)\Bigr) \in \R^{B \times H \times 1}. \label{eq:ch1-patch-out}
+\end{align}
+Việc phân mảnh từ $L=96$ điểm xuống $N_p=15$ token giúp: (1) bảo tồn hình thái độ dốc cục bộ của các đợt tích tụ bụi; (2) giảm gần $(L/N_p)^2 \approx 40$ lần độ phức tạp Self-Attention mà không cần xấp xỉ ngẫu nhiên; và (3) mở rộng trường tiếp nhận lịch sử hiệu quả.
+
+\paragraph{c) Phân tích vai trò RevIN và tránh chuẩn hóa kép.}
+PatchTST nguyên bản tích hợp RevIN (\textit{Reversible Instance Normalization}) \cite{kim2022revin} để chuẩn hóa riêng từng cửa sổ 96 giờ nhằm giảm dịch chuyển phân phối. Tuy nhiên, khi dữ liệu đầu vào đã chuẩn hóa qua Train-only \code{StandardScaler} và tồn tại các đợt bùng phát đột biến từ nền thấp ($\sim\ug{20}$) lên cực đỉnh ($>\ug{300}$), RevIN gây xung đột chuẩn hóa kép và kéo dự báo tương lai bám cứng theo trung bình cục bộ thấp của 96 giờ trước. Thực nghiệm đối chứng A/B trong dự án xác nhận tắt RevIN mặc định (\code{use\_revin=False}) giúp giảm $11{,}6\%$ MSE ở $H=24$ và $23{,}2\%$ MSE ở $H=192$ cho PatchTST (tương tự, giảm $16{,}2\%$ và $25{,}7\%$ MSE cho Informer). \cref{tab:ch1-sota-compare} tổng hợp so sánh hai kiến trúc SOTA.
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh đặc tính kiến trúc và độ phức tạp giữa hai mô hình SOTA Informer và PatchTST.}
+\label{tab:ch1-sota-compare}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}L{3.2cm} Y Y@{}}
+\toprule
+\textbf{Tiêu chí so sánh} & \textbf{Informer} \cite{zhou2021informer} & \textbf{PatchTST} \cite{nie2023patchtst} \\
+\midrule
+Đơn vị token đầu vào & Từng điểm thời gian đơn lẻ ($L = 96$ token) & Mảnh chuỗi cục bộ ($P=12, S=6 \Rightarrow N_p = 15$ token) \\
+Chiến lược xử lý kênh & Trộn kênh sớm qua \code{Conv1D} ngay đầu vào & Độc lập kênh (CI) trên backbone + hợp nhất ngoại sinh mức patch \\
+Cơ chế giảm độ phức tạp & ProbSparse chọn top-$u$ truy vấn: $\mathcal{O}(L \log L)$ & Rút gọn trực tiếp chiều dài chuỗi nhờ Patching: $\mathcal{O}\bigl((L/S)^2\bigr)$ \\
+Kiến trúc giải mã & Encoder (2 tầng) + Generative Decoder (1 tầng, $L_{\text{label}}=48$) & Encoder-only (3 tầng) + Đầu dự báo hai nhánh Linear + MLP \\
+Cấu hình chuẩn v3 & $d_{\text{model}}{=}128$, $n_{\text{heads}}{=}4$, $d_{\text{ff}}{=}256$, $c{=}5$, $\text{dropout}{=}0{,}25$ & $d_{\text{model}}{=}128$, $n_{\text{heads}}{=}4$, $d_{\text{ff}}{=}256$, $P{=}12$, $S{=}6$, $\text{dropout}{=}0{,}30$ \\
+Số tham số ($D=31$) & $483.841$ ($H=24$) $\to$ $505.345$ ($H=192$) & $762.171$ ($H=24$) $\to$ $1.377.035$ ($H=192$) \\
+Ưu thế nổi bật trên $\PM$ & Thích nghi cục bộ mạnh sau Fine-tuning ($H=48, 192$) & Dẫn đầu MAE, tỷ lệ bắt đỉnh PeakCap và phân loại AQI-4 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Cơ sở lý thuyết về giải thích mô hình học sâu (Explainable AI)}
+\label{sec:ch1-xai}
+
+Các mô hình học sâu dù đạt sai số thấp vẫn mang tính ``hộp đen'', gây trở ngại khi thẩm định cơ sở vật lý của các cảnh báo ô nhiễm. Để chuẩn hóa đầu ra cho các thuật toán quy gán vô hướng, hệ thống dùng lớp bọc \code{\_HorizonModel} ánh xạ tensor $\Xmat \in \R^{B \times L \times D}$ ($L=96, D=31$) về đúng một bước dự báo mục tiêu $f_h(\Xmat) = [F(\Xmat)]_{h,1}$.
+
+\subsection{Phương pháp SHAP và đánh giá mức độ đóng góp toàn cục}
+\label{subsec:ch1-shap}
+
+SHAP (\textit{SHapley Additive exPlanations}) \cite{lundberg2017shap} vận dụng Giá trị Shapley trong lý thuyết trò chơi hợp tác để phân bổ công bằng chênh lệch giữa dự báo thực tế $f_h(\Xmat)$ và kỳ vọng nền $\phi_0$ cho từng phần tử trong không gian $M = L \times D = 96 \times 31 = 2.976$ phần tử:
+\begin{align}
+  g(\mathbf{z}') &= \phi_0 + \sum_{j=1}^{M} \phi_j z'_j, \notag \\
+  \phi_j(f_h, \Xmat) &= \sum_{S \subseteq \mathcal{F} \setminus \{j\}} \frac{|S|!\,(M - |S| - 1)!}{M!} \Bigl[ f_h(\Xmat_{S \cup \{j\}}) - f_h(\Xmat_S) \Bigr],
+  \label{eq:ch1-shap}
+\end{align}
+với $\mathbf{z}' \in \{0,1\}^M$ là vector chỉ báo đặc trưng, $\mathcal{F}$ là tập toàn bộ $M$ phần tử và $\phi_0 = \E_{\Xmat \sim \mathcal{D}_{\text{bg}}}[f_h(\Xmat)]$. Vì không thể duyệt $2^{2.976}$ tập con, lớp \code{SHAPExplainer} sử dụng \code{shap.GradientExplainer} để ước lượng tensor quy gán $\boldsymbol{\Phi} \in \R^{N \times L \times D}$ trên $N$ mẫu Test và tổng hợp tầm quan trọng toàn cục của đặc trưng $d \in \{1,\dots,D\}$:
+\begin{equation}
+  I_d^{\text{SHAP}} = \frac{1}{N \cdot L} \sum_{n=1}^{N} \sum_{t=1}^{L} \bigl|\Phi_{n,t,d}\bigr|.
+  \label{eq:ch1-shap-global}
+\end{equation}
+Nhằm chống rò rỉ dữ liệu tuyệt đối, tập nền $\mathcal{D}_{\text{bg}}$ chỉ trích xuất từ phân vùng Train với bước trượt nguyên tố cùng nhau \code{bg\_stride = 47} so với chu kỳ 24 giờ, giúp phủ đều mọi khung giờ ngày--đêm và mùa vụ.
+
+\subsection{Phương pháp Integrated Gradients (IG) và phân tích quy gán cục bộ}
+\label{subsec:ch1-ig}
+
+Tại các đỉnh ô nhiễm cực đoan, hàm kích hoạt phi tuyến và khối Attention có thể rơi vào vùng bão hòa đạo hàm (\textit{gradient saturation}), làm giảm độ tin cậy của gradient cục bộ thông thường. Integrated Gradients (IG) \cite{sundararajan2017ig} tích phân đạo hàm dọc đường thẳng nối điểm gốc $\Xmat'$ đến mẫu thực tế $\Xmat$:
+\begin{equation}
+  \operatorname{IG}_{t,d}(\Xmat) = (x_{t,d} - x'_{t,d}) \times \int_{0}^{1} \frac{\partial f_h\bigl(\Xmat' + \alpha(\Xmat - \Xmat')\bigr)}{\partial x_{t,d}}\,\mathrm{d}\alpha.
+  \label{eq:ch1-ig-exact}
+\end{equation}
+Trong cài đặt \code{IGExplainer} qua thư viện Captum \cite{kokhlikyan2020captum}, tích phân được xấp xỉ bằng tổng Riemann $m = 50$ bước chia đều xuất phát từ điểm tham chiếu $\Xmat' = \mathbf{0}_{96 \times 31}$ (trạng thái khí tượng trung bình chuẩn hóa Z-score của tập Train), kèm kiểm định nội tại tiên đề Bảo toàn (\textit{Completeness Axiom}) qua sai số hội tụ $\delta_{\text{Riemann}}$:
+\begin{align}
+  \operatorname{IG}_{t,d}^{\text{approx}}(\Xmat) &= (x_{t,d} - x'_{t,d}) \cdot \frac{1}{m}\sum_{k=1}^{m} \frac{\partial f_h\!\left(\Xmat' + \frac{k}{m}(\Xmat - \Xmat')\right)}{\partial x_{t,d}}, \nonumber \\
+  \delta_{\text{Riemann}} &= \left|\sum_{t=1}^{L}\sum_{d=1}^{D} \operatorname{IG}_{t,d}^{\text{approx}}(\Xmat) - \bigl(f_h(\Xmat) - f_h(\Xmat')\bigr)\right|.
+  \label{eq:ch1-ig-approx}
+\end{align}
+Nhờ thỏa mãn đồng thời tiên đề Bảo toàn ($\delta_{\text{Riemann}} = 3{,}24 \times 10^{-7}$ trên PatchTST v3) và Bất biến cài đặt, ma trận quy gán hai chiều $\R^{96 \times 31}$ phân tách rạch ròi các giờ lịch sử thúc đẩy tích tụ bụi ($\operatorname{IG}_{t,d} > 0$) khỏi các giờ khuếch tán làm sạch ($\operatorname{IG}_{t,d} < 0$). \cref{tab:ch1-xai-compare} đối chiếu hai phương pháp XAI.
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh cơ sở lý thuyết và vai trò bổ trợ giữa SHAP và Integrated Gradients trong hệ thống.}
+\label{tab:ch1-xai-compare}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}L{2.8cm} Y Y@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{SHAP (\code{SHAPExplainer})} \cite{lundberg2017shap} & \textbf{Integrated Gradients (\code{IGExplainer})} \cite{sundararajan2017ig} \\
+\midrule
+Nền tảng toán học & Giá trị Shapley trong lý thuyết trò chơi hợp tác; mô hình cộng tính trên tập con đặc trưng & Tích phân đường của đạo hàm riêng theo $\alpha \in [0,1]$ từ điểm gốc $\Xmat'$ đến $\Xmat$ \\
+Phạm vi giải thích & Toàn cục (Global): xếp hạng $I_d^{\text{SHAP}} = \MeanOp(|\boldsymbol{\Phi}|)$ trên $D=31$ kênh & Cục bộ (Local): giải phẫu ma trận $[96 \times 31]$ tại từng sự kiện Smog Spike \\
+Điểm tham chiếu & Tập mẫu nền $\mathcal{D}_{\text{bg}}$ từ phân vùng Train (\code{bg\_stride=47}) & Tensor gốc $\Xmat' = \mathbf{0}_{96\times 31}$ (trung bình Z-score của Train) \\
+Ước lượng cài đặt & \code{shap.GradientExplainer} kết hợp kỳ vọng gradient với phân phối nền & Tổng Riemann $m=50$ bước qua thư viện Captum \cite{kokhlikyan2020captum} \\
+Tiên đề kiểm định & Local Accuracy, Missingness, Consistency & Sensitivity, Implementation Invariance và Completeness ($\delta_{\text{Riemann}}$) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Các độ đo đánh giá hiệu năng dự báo và bắt đỉnh ô nhiễm}
+\label{sec:ch1-metrics}
+
+Hệ thống đánh giá vận hành theo nguyên tắc \textbf{hai thang đo song song} (\textit{dual-scale evaluation}). Thang chuẩn hóa Z-score là thang chính thức cho dừng sớm, chọn checkpoint và xếp hạng công bằng giữa các kiến trúc; thang vật lý (\ugm) phản ánh ý nghĩa vận hành đối với cảnh báo sức khỏe cộng đồng. Mọi phép quy đổi chỉ dùng tham số $\mu_{\text{train}} = 82{,}1942\,\ugm$ và $\sigma_{\text{train}} = 80{,}6958\,\ugm$ khớp duy nhất trên tập Train (\code{scaler\_12stations\_multivariate.joblib} bản v3):
+\begin{equation}
+  \yhat_{b,t}^{\mu\text{g}} = \max\!\bigl(0,\; \zhat_{b,t}\sigma_{\text{train}} + \mu_{\text{train}}\bigr), \qquad
+  y_{b,t}^{\mu\text{g}} = z_{b,t}\sigma_{\text{train}} + \mu_{\text{train}}.
+  \label{eq:ch1-inverse-scale}
+\end{equation}
+Theo bộ tham số này, ngưỡng ô nhiễm nặng $\tau = \ug{150}$ ứng với $\tau_z = (150 - 82{,}1942)/80{,}6958 \approx 0{,}84$ — chính là tham số \code{peak\_threshold\_z = 0,84} trong \code{PeakShapeLoss}.
+
+\paragraph{a) Nhóm độ đo sai số điểm (thang Z-score và quy đổi vật lý).}
+Trên $N$ cửa sổ Test và $H$ bước dự báo (\code{MetricsCalculator.compute} trong \code{utils\_metrics.py}):
+\begin{align}
+  \operatorname{MSE} &= \frac{1}{NH}\sum_{b=1}^{N}\sum_{t=1}^{H} (\zhat_{b,t} - z_{b,t})^2, &
+  \operatorname{RMSE} &= \sqrt{\operatorname{MSE}}, \nonumber \\
+  \operatorname{MAE} &= \frac{1}{NH}\sum_{b=1}^{N}\sum_{t=1}^{H} |\zhat_{b,t} - z_{b,t}|.
+  \label{eq:ch1-point-metrics}
+\end{align}
+MSE là độ đo chính thức dùng cho dừng sớm và xếp hạng (kể cả khi huấn luyện bằng \code{PeakShapeLoss}). Do phép chuẩn hóa tuyến tính, sai số vật lý liên hệ trực tiếp qua $\operatorname{RMSE}_{\mu\text{g}} = \operatorname{RMSE}_z \cdot \sigma_{\text{train}}$, $\operatorname{MAE}_{\mu\text{g}} = \operatorname{MAE}_z \cdot \sigma_{\text{train}}$ và $\operatorname{MSE}_{\mu\text{g}} = \operatorname{MSE}_z \cdot \sigma_{\text{train}}^2$. Đề tài báo cáo đồng thời MAE và RMSE theo khuyến nghị cân bằng của Willmott \& Matsuura \cite{willmott2005mae} và Chai \& Draxler \cite{chai2014rmse}.
+
+\paragraph{b) Nhóm độ đo bắt đỉnh ô nhiễm trên thang vật lý.}
+Với ngưỡng $\tau = \ug{150}$ theo quy chuẩn AQI Trung Quốc HJ 633--2012 \cite{mep2012hj633}, định nghĩa tập điểm đỉnh $\mathcal{S} = \{(b,t) : y_{b,t}^{\mu\text{g}} \ge \tau\}$ và tập cửa sổ có đỉnh $\mathcal{W} = \{b : \max_t y_{b,t}^{\mu\text{g}} \ge \tau\}$:
+\begin{align}
+  \operatorname{SpikeMAE} &= \frac{1}{|\mathcal{S}|}\sum_{(b,t)\in\mathcal{S}} \bigl|\yhat_{b,t}^{\mu\text{g}} - y_{b,t}^{\mu\text{g}}\bigr|, &
+  \operatorname{SpikeRMSE} &= \sqrt{\frac{1}{|\mathcal{S}|}\sum_{(b,t)\in\mathcal{S}} \bigl(\yhat_{b,t}^{\mu\text{g}} - y_{b,t}^{\mu\text{g}}\bigr)^2}, \label{eq:ch1-spike-err} \\
+  \operatorname{PeakCap} &= \frac{1}{|\mathcal{W}|}\sum_{b\in\mathcal{W}} \frac{\max_t \yhat_{b,t}^{\mu\text{g}}}{\max_t y_{b,t}^{\mu\text{g}}}, &
+  \operatorname{RangeRatio} &= \frac{\frac{1}{N}\sum_{b=1}^{N}\bigl(\max_t \zhat_{b,t} - \min_t \zhat_{b,t}\bigr)}{\frac{1}{N}\sum_{b=1}^{N}\bigl(\max_t z_{b,t} - \min_t z_{b,t}\bigr)}. \label{eq:ch1-peakcap}
+\end{align}
+Giá trị $\operatorname{PeakCap} < 1$ phản ánh hiện tượng làm phẳng đỉnh, còn $\operatorname{RangeRatio}$ chẩn đoán độ mượt của quỹ đạo dự báo so với biến động thực (tại $H=24$ bản v3: DLinear đạt $0{,}3489$ so với $0{,}5026$ của PatchTST và $0{,}6209$ của LSTM).
+
+\paragraph{c) Nhóm độ đo phân loại cảnh báo và tổng hợp đa hạt giống.}
+Dự báo trên thang vật lý được rời rạc hóa theo hai lược đồ tại các mốc 6h, 12h và 24h trên toàn bộ 50.700 cửa sổ Test: (1) nhị phân Heavy Smog ($\PM \ge \ug{150}$); và (2) 4 mức AQI (Tốt $<35$, Trung bình $35\text{--}75$, Ô nhiễm $75\text{--}150$, Heavy Smog $\ge \ug{150}$) gộp từ 6 cấp của HJ 633--2012 \cite{mep2012hj633} và giới hạn loại II GB 3095--2012 \cite{mep2012gb3095} (phù hợp giai đoạn dữ liệu 2013--2017):
+\begin{align}
+  \operatorname{Precision} &= \frac{\mathrm{TP}}{\mathrm{TP}+\mathrm{FP}}, \quad
+  \operatorname{Recall} = \frac{\mathrm{TP}}{\mathrm{TP}+\mathrm{FN}}, \quad
+  F_1 = \frac{2\cdot\operatorname{Precision}\cdot\operatorname{Recall}}{\operatorname{Precision}+\operatorname{Recall}}, \label{eq:ch1-clf-bin} \\
+  \operatorname{Acc} &= \frac{\mathrm{TP}+\mathrm{TN}}{\mathrm{TP}+\mathrm{TN}+\mathrm{FP}+\mathrm{FN}}, \qquad
+  \operatorname{Macro\text{-}F_1} = \frac{1}{K}\sum_{k=1}^{K} \frac{2\mathrm{TP}_k}{2\mathrm{TP}_k + \mathrm{FP}_k + \mathrm{FN}_k}. \label{eq:ch1-clf-macro}
+\end{align}
+Mọi thí nghiệm chính được chạy lặp với $S = 3$ hạt giống $\SeedSet$ và tổng hợp theo trung bình $\bar{m}$ và độ lệch chuẩn mẫu $s_m$ (hiệu chỉnh Bessel, $\text{ddof} = 1$), kèm ba độ đo chi phí (số tham số, Peak VRAM qua \code{torch.cuda.max\_memory\_allocated()} và thời gian huấn luyện):
+\begin{equation}
+  \bar{m} = \frac{1}{S}\sum_{s=1}^{S} m_s, \qquad
+  s_m = \sqrt{\frac{1}{S-1}\sum_{s=1}^{S}(m_s - \bar{m})^2}, \qquad S = 3.
+  \label{eq:ch1-multiseed}
+\end{equation}
+\cref{tab:ch1-metrics-summary} tổng hợp toàn bộ hệ thống độ đo sử dụng trong đề tài.
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp hệ thống độ đo đánh giá sử dụng trong đề tài.}
+\label{tab:ch1-metrics-summary}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}L{2.0cm} L{3.4cm} L{2.6cm} C{1.2cm} Y@{}}
+\toprule
+\textbf{Nhóm} & \textbf{Độ đo} & \textbf{Thang đo} & \textbf{Hướng tốt} & \textbf{Vai trò / Câu hỏi nghiên cứu} \\
+\midrule
+Sai số điểm & MSE & Z-score, \ugmsq & $\downarrow$ & Độ đo chính thức; dừng sớm, chọn checkpoint, xếp hạng (RQ1, RQ2) \\
+Sai số điểm & RMSE & Z-score, \ugm & $\downarrow$ & Diễn giải cùng đơn vị mục tiêu; đối sánh Ablation 3 (RQ2) \\
+Sai số điểm & MAE & Z-score, \ugm & $\downarrow$ & Sai số điển hình, ít nhạy ngoại lai (RQ1, RQ2) \\
+Bắt đỉnh & SpikeMAE, SpikeRMSE & \ugm ($y \ge 150$) & $\downarrow$ & Sai số trên vùng Smog Spikes (RQ2, RQ3) \\
+Bắt đỉnh & Peak Capture Ratio & Tỷ số / \% & $\to 100\%$ & Mức tái tạo biên độ cực đại trong cửa sổ đỉnh (RQ2) \\
+Bắt đỉnh & Range Ratio & Tỷ số (Z-score) & $\to 1$ & Chẩn đoán hiện tượng làm phẳng quỹ đạo dự báo \\
+Phân loại & Acc, Prec, Recall, F1 & Nhị phân ($\ge 150$) & $\uparrow$ & Chất lượng cảnh báo Heavy Smog tại 6h, 12h, 24h \\
+Phân loại & Accuracy, Macro-F1 & AQI 4 mức & $\uparrow$ & Phân tầng cảnh báo sức khỏe cộng đồng \\
+Chi phí & Params, VRAM, Time & Đếm, MB, giây & $\downarrow$ & Hiệu quả tính toán (RQ2, Ablation 3) \\
+Tổng hợp & $\bar{m} \pm s_m$ ($S=3, \text{ddof}=1$) & Theo độ đo gốc & $s_m \downarrow$ & Đánh giá độ ổn định của kiến trúc qua các hạt giống \\
+\bottomrule
+\end{tabularx}
+\end{table}

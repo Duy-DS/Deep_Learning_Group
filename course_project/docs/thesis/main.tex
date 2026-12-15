@@ -1,0 +1,90 @@
+% ==============================================================================
+% main.tex — BÁO CÁO TỔNG KẾT ĐỀ TÀI DL-PM25-BJ (HỌC SÂU)
+% Biên dịch: chạy `latexmk` trong thư mục `course_project/docs/thesis/`
+% ==============================================================================
+\documentclass[12pt,a4paper,oneside]{report}
+
+\input{metadata}
+\input{preamble}
+\input{macros}
+
+\begin{document}
+
+% ==============================================================================
+% PHẦN ĐẦU (FRONT MATTER — ĐÁNH SỐ LA MÃ)
+% ==============================================================================
+\pagenumbering{gobble}
+\hypersetup{pageanchor=false}
+\input{frontmatter/cover_sub}
+\hypersetup{pageanchor=true}
+
+\pagenumbering{roman}
+\setcounter{page}{1}
+
+\input{frontmatter/assignment}
+\input{frontmatter/integrity}
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{MỤC LỤC}
+\tableofcontents
+
+\clearpage
+\input{frontmatter/abbreviations}
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{DANH MỤC BẢNG BIỂU}
+\listoftables
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{DANH MỤC HÌNH ẢNH, SƠ ĐỒ}
+\listoffigures
+
+\clearpage
+\input{frontmatter/abstract}
+
+% ==============================================================================
+% PHẦN NỘI DUNG CHÍNH (MAIN MATTER — ĐÁNH SỐ Ả RẬP)
+% ==============================================================================
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\input{frontmatter/introduction}
+
+\input{chapters/ch1_theory}
+\input{chapters/ch2_data}
+\input{chapters/ch3_architecture}
+\input{chapters/ch4_experiments}
+\input{chapters/ch5_discussion}
+\input{chapters/conclusion}
+
+% ==============================================================================
+% TÀI LIỆU THAM KHẢO & NGUỒN TÀI NGUYÊN
+% ==============================================================================
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{TÀI LIỆU THAM KHẢO}
+\printbibliography[title={TÀI LIỆU THAM KHẢO}]
+
+\section*{Nguồn dữ liệu, trọng số mô hình và mã nguồn thực nghiệm}
+\begin{itemize}
+  \item \textbf{Bộ dữ liệu gốc:} UCI Machine Learning Repository (ID 501) — \textit{Beijing Multi-Site Air Quality} \cite{chen2017beijing} (DOI: \href{https://doi.org/10.24432/C5RK5G}{10.24432/C5RK5G}), gồm 12 trạm quan trắc Bắc Kinh (03/2013--02/2017, 420.768 bản ghi theo giờ).
+  \item \textbf{Kho mã nguồn \& phiên bản chốt:} \url{\RepoGitURL} (nhánh \code{main}, commit \code{\RepoGitCommit}, ngày 13/12/2026).
+  \item \textbf{Kho quản trị MLOps \& trọng số (v3):} \url{\RepoDagsHubURL} — lưu trữ 280 checkpoint \code{.pt} bản v3 và 2 bộ chuẩn hóa \code{.joblib} do nhóm tự huấn luyện từ đầu bằng PyTorch trên GPU Kaggle/Colab (không sử dụng trọng số tiền huấn luyện bên thứ ba), cùng 68 mô hình ONNX \code{opset=17}.
+  \item \textbf{Ứng dụng triển khai trực tuyến:} \url{\LiveAppURL} (\textit{Beijing $\PM$ Atmospheric Observatory} — FastAPI, React 19/ECharts 5, ONNX Runtime).
+\end{itemize}
+
+% ==============================================================================
+% PHỤ LỤC (APPENDICES)
+% ==============================================================================
+\clearpage
+\appendix
+\input{appendices/app_a_config}
+\input{appendices/app_b_code}
+\input{appendices/app_c_tables}
+\input{appendices/app_d_deployment}
+
+\end{document}

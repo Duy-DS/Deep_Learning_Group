@@ -1,0 +1,72 @@
+% ==============================================================================
+% frontmatter/abbreviations.tex — DANH MỤC TỪ VIẾT TẮT, KÝ HIỆU VÀ NHÃN CẤU HÌNH
+% ==============================================================================
+\clearpage
+\phantomsection
+\chapter*{DANH MỤC CÁC TỪ VIẾT TẮT, KÝ HIỆU VÀ NHÃN CẤU HÌNH}
+\addcontentsline{toc}{chapter}{DANH MỤC TỪ VIẾT TẮT VÀ KÝ HIỆU}
+\markboth{DANH MỤC TỪ VIẾT TẮT VÀ KÝ HIỆU}{DANH MỤC TỪ VIẾT TẮT VÀ KÝ HIỆU}
+
+\section*{1. Danh mục các từ viết tắt}
+{\renewcommand{\theHtable}{frontabbrA.\arabic{table}}%
+\begin{longtable}{@{}L{2.5cm} L{5.3cm} L{7.0cm}@{}}
+\toprule
+\textbf{Viết tắt} & \textbf{Thuật ngữ tiếng Anh} & \textbf{Giải nghĩa tiếng Việt} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+AMP & Automatic Mixed Precision & Huấn luyện độ chính xác hỗn hợp tự động \\
+AQI & Air Quality Index & Chỉ số chất lượng không khí \\
+CI & Channel-Independence & Nguyên lý xử lý độc lập từng kênh đặc trưng \\
+CTM & Chemical Transport Model & Mô hình hóa--lý vận chuyển khí quyển \\
+DVC & Data Version Control & Hệ thống quản lý phiên bản dữ liệu và trọng số \\
+EDA & Exploratory Data Analysis & Phân tích khám phá dữ liệu \\
+GNN & Graph Neural Network & Mạng nơ-ron đồ thị \\
+GRU & Gated Recurrent Unit & Đơn vị hồi quy có cổng \\
+IDW & Inverse Distance Weighting & Nội suy trọng số nghịch đảo khoảng cách \\
+IG & Integrated Gradients & Phương pháp quy gán đạo hàm tích phân \\
+L2-SP & L2 Starting Point Regularization & Điều chuẩn L2 neo về trọng số tiền huấn luyện \\
+LoRA & Low-Rank Adaptation & Kỹ thuật thích nghi ma trận hạng thấp \\
+LRU & Least Recently Used & Chính sách bộ đệm thay thế phần tử ít dùng nhất \\
+LSTM & Long Short-Term Memory & Mạng bộ nhớ dài--ngắn hạn \\
+LSTF & Long-Sequence Time-Series Forecasting & Dự báo chuỗi thời gian tầm dài \\
+MAE / MSE & Mean Absolute / Squared Error & Sai số tuyệt đối / toàn phương trung bình \\
+NWP & Numerical Weather Prediction & Dự báo thời tiết số trị \\
+ONNX & Open Neural Network Exchange & Định dạng trao đổi mạng nơ-ron mở \\
+OOP & Object-Oriented Programming & Lập trình hướng đối tượng \\
+PRSA & Beijing Multi-Site Air Quality & Bộ dữ liệu chất lượng không khí đa điểm Bắc Kinh \\
+RevIN & Reversible Instance Normalization & Chuẩn hóa mẫu đảo ngược \\
+RMSE & Root Mean Squared Error & Căn sai số toàn phương trung bình \\
+RQ & Research Question & Câu hỏi nghiên cứu khoa học \\
+SHAP & SHapley Additive exPlanations & Giải thích cộng tính dựa trên giá trị Shapley \\
+SOTA & State-of-the-Art & Kiến trúc / phương pháp tiên tiến nhất hiện nay \\
+SPA & Single-Page Application & Ứng dụng web một trang \\
+VRAM & Video Random Access Memory & Bộ nhớ đồ họa GPU \\
+XAI & Explainable Artificial Intelligence & Trí tuệ nhân tạo có khả năng giải thích \\
+\end{longtable}}
+\addtocounter{table}{-1}
+
+\section*{2. Ký hiệu toán học và nhãn cấu hình thực nghiệm}
+{\renewcommand{\theHtable}{frontabbrB.\arabic{table}}%
+\begin{longtable}{@{}L{3.2cm} L{12.2cm}@{}}
+\toprule
+\textbf{Ký hiệu / Nhãn} & \textbf{Ý nghĩa và quy ước sử dụng trong báo cáo} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+$\PM$, $\PMten$ & Bụi mịn đường kính khí động học $\le \qty{2,5}{\micro\meter}$ và $\le \qty{10}{\micro\meter}$ (đơn vị \ugm) \\
+$L$, $H$, $D$ & Độ dài cửa sổ lịch sử ($L=96$ giờ), chân trời dự báo ($\HorizonSet$ giờ), số chiều đặc trưng ($D \in \{1, 31\}$) \\
+$\Xmat, \Ytrue, \Yhat$ & Tensor đầu vào $\Xmat \in \R^{B \times L \times D}$, nhãn thực $\Ytrue$ và dự báo $\Yhat \in \R^{B \times H \times 1}$ \\
+$\mu_{\text{train}}, \sigma_{\text{train}}$ & Trung bình ($82{,}1942\,\ugm$) và độ lệch chuẩn ($80{,}6958\,\ugm$) của $\PM$ khớp duy nhất trên tập Train (bản v3) \\
+$\tau, \tau_z$ & Ngưỡng ô nhiễm nặng Heavy Smog ($\tau = \ug{150}$, tương ứng $\tau_z = 0{,}84$ trong không gian Z-score) \\
+$\PeakLoss$ & Hàm mất mát bắt đỉnh kết hợp MSE có trọng số đỉnh và sai số sai phân bậc nhất theo thời gian \\
+$\delta_{\text{Riemann}}$ & Sai số hội tụ tiên đề bảo toàn (Completeness Axiom) khi xấp xỉ tích phân đường IG \\
+\code{balanced\_dev} & Tiêu chí chọn checkpoint cân bằng 50/50 giữa MSE chuẩn hóa theo phương sai của tập Đông--Xuân (\code{train\_dev}) và tập Hè (\code{dev}) \\
+\code{PeakCap} & Peak Capture Ratio — tỷ lệ tái tạo biên độ cực đại trong các cửa sổ có đỉnh $\PM \ge \ug{150}$ \\
+\code{SpikeMAE} & Sai số tuyệt đối trung bình tính riêng trên các thời điểm thực tế có $\PM \ge \ug{150}$ \\
+\code{model\_v3} & Phiên bản thực nghiệm chốt chính thức ($D=31$, 3 seeds $\SeedSet$, tắt RevIN, dùng \code{PeakShapeLoss} và \code{balanced\_dev}) \\
+\end{longtable}}
+\addtocounter{table}{-1}
+\clearpage

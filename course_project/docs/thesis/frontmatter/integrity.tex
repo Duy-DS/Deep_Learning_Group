@@ -1,0 +1,28 @@
+% ==============================================================================
+% frontmatter/integrity.tex — TUYÊN BỐ TRUNG THỰC HỌC THUẬT & CÔNG CỤ AI
+% ==============================================================================
+\clearpage
+\phantomsection
+\chapter*{CAM ĐOAN TRUNG THỰC HỌC THUẬT VÀ KHAI BÁO NGUỒN HỖ TRỢ}
+\addcontentsline{toc}{chapter}{CAM ĐOAN TRUNG THỰC HỌC THUẬT}
+\markboth{CAM ĐOAN TRUNG THỰC HỌC THUẬT}{CAM ĐOAN TRUNG THỰC HỌC THUẬT}
+
+Tuân thủ Quy định về dữ liệu và trung thực học thuật của học phần Học sâu, \ReportGroupName\ cam đoan và công khai minh bạch các nội dung sau:
+
+\begin{enumerate}[topsep=2pt, itemsep=1pt, parsep=0pt]
+  \item \textbf{Nguồn dữ liệu và bản quyền học thuật:} Toàn bộ thực nghiệm sử dụng bộ dữ liệu công khai \textit{Beijing Multi-Site Air Quality} (UCI Machine Learning Repository ID 501) \cite{chen2017beijing,zhang2017beijing}. Các kiến trúc nền tảng LSTM \cite{hochreiter1997lstm}, DLinear \cite{zeng2023dlinear}, Informer \cite{zhou2021informer}, PatchTST \cite{nie2023patchtst}, kỹ thuật tinh chỉnh LoRA \cite{hu2022lora}, L2-SP \cite{li2018l2sp} và công cụ giải thích SHAP \cite{lundberg2017shap}, Integrated Gradients \cite{sundararajan2017ig} đều được trích dẫn đầy đủ nguyên tác và không trình bày như thuật toán do nhóm tự sáng chế.
+  \item \textbf{Tính nguyên bản của trọng số và chống rò rỉ dữ liệu:} Toàn bộ 280 tệp trọng số \code{.pt} (bản v3) và 68 mô hình ONNX đều do nhóm tự cài đặt bằng PyTorch \cite{paszke2019pytorch} và huấn luyện từ đầu trên GPU đám mây (Kaggle/Google Colab). Mọi phép khớp bộ chuẩn hóa (\code{StandardScaler}), lựa chọn siêu tham số, dừng sớm và chọn chiến lược tinh chỉnh chỉ sử dụng tập Train / Train-Dev / Dev; tập Test được cô lập hoàn toàn cho bước đánh giá cuối cùng.
+  \item \textbf{Báo cáo trung thực cả kết quả bất lợi:} Báo cáo ghi nhận đầy đủ các trường hợp mô hình hoặc kỹ thuật không cải thiện so với mốc đối chứng — bao gồm việc chế độ đa biến làm suy giảm LSTM ($+30{,}40\%$ MSE) và Informer ($+6{,}01\%$ MSE) tại $H=24$, việc tắt RevIN \cite{kim2022revin} do xung đột chuẩn hóa kép, độ ổn định đa seed thấp của Informer ở chân trời dài, tốc độ huấn luyện tương đương ($0{,}99\times$) của ProbSparse tại $H=96$, và giới hạn suy giảm độ nhạy Heavy Smog ở tầm 24 giờ.
+  \item \textbf{Khai báo sử dụng công cụ AI hỗ trợ:} \ReportAIDisclosure
+\end{enumerate}
+
+\vspace{0.15cm}
+\begin{flushright}
+\begin{minipage}{0.48\textwidth}
+\centering
+\textit{\ReportCity, \ReportDate}\\[2pt]
+\textbf{Đại diện \ReportGroupName}\\[0.9cm]
+\textit{(Ký và ghi rõ họ tên)}
+\end{minipage}
+\end{flushright}
+\clearpage

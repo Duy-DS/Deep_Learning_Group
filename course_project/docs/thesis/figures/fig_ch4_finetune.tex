@@ -1,0 +1,49 @@
+% ==============================================================================
+% figures/fig_ch4_finetune.tex — HÌNH 4.2 VECTOR PGFPLOTS: FINE-TUNING 12 TRẠM
+% ==============================================================================
+\input{figures/data/fig42_finetune_data}
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=9pt,
+  width=0.90\textwidth, height=6.4cm,
+  ylabel={Cải thiện Test MSE TB 12 trạm (\%)},
+  label style={font=\footnotesize},
+  tick label style={font=\scriptsize},
+  xtick={1,2,3,4},
+  xticklabels={$H=24\text{h}$ (chủ đạo \code{head\_only}),$H=48\text{h}$ (\code{gradual\_unfreeze}),$H=96\text{h}$ (\code{gradual\_unfreeze}),$H=192\text{h}$ (\code{gradual\_unfreeze})},
+  x tick label style={align=center, text width=3.1cm, font=\tiny},
+  ymin=-5.4, ymax=8.4,
+  enlarge x limits=0.16,
+  ymajorgrids=true, grid style={dashed,BorderGray},
+  extra y ticks={0},
+  extra y tick style={grid=major, grid style={solid, thick, black!55}},
+  legend columns=4,
+  legend style={at={(0.5,1.03)},anchor=south,font=\scriptsize,draw=BorderGray,fill=white,/tikz/every even column/.append style={column sep=8pt}},
+  visualization depends on=y \as \rawy,
+  nodes near coords={\pgfmathprintnumber[fixed,precision=2,showpos,use comma]{\pgfplotspointmeta}\%},
+  every node near coord/.append style={
+    font=\tiny,
+    rotate=90,
+    /tikz/check neg/.code={%
+      \pgfmathparse{\rawy < 0 ? 1 : 0}%
+      \ifnum\pgfmathresult=1\relax
+        \pgfkeysalso{anchor=east, xshift=-1.5pt}%
+      \else
+        \pgfkeysalso{anchor=west, xshift=1.5pt}%
+      \fi
+    },
+    /tikz/check neg
+  }
+]
+\addplot[fill=SlateGray!80, draw=none] coordinates { \DataFTGainLSTM };
+\addplot[fill=NavyPrimary, draw=none] coordinates { \DataFTGainDLINEAR };
+\addplot[fill=AmberAccent!90, draw=none] coordinates { \DataFTGainINFORMER };
+\addplot[fill=TealAccent, draw=none] coordinates { \DataFTGainPATCHTST };
+\legend{LSTM, DLinear, Informer, PatchTST}
+\end{axis}
+\end{tikzpicture}
+\caption{Biến động mức cải thiện Test MSE trung bình trên 12 trạm sau tinh chỉnh cục bộ qua 4 chân trời $\HorizonSet$ (giá trị dương biểu thị giảm sai số so với Zero-shot; vẽ từ \code{before\_vs\_after\_by\_model\_multivariate\_H*.csv}).}
+\label{fig:ch4-finetune}
+\end{figure}

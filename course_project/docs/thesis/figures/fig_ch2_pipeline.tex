@@ -1,0 +1,70 @@
+% ==============================================================================
+% figures/fig_ch2_pipeline.tex — SƠ ĐỒ VECTOR TIKZ: CHIA TẬP NHÂN QUẢ & SLIDING WINDOW
+% ==============================================================================
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  splitbox/.style={draw=#1!85!black, fill=#1!16, rounded corners=2pt, minimum height=1.15cm, align=center, inner sep=3pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, NavyPrimary}
+]
+% --- Phần 1: Trục thời gian 4 phân vùng nhân quả (2013 - 2017) ---
+\node[font=\sffamily\footnotesize\bfseries, color=NavyPrimary, anchor=west] at (0, 2.55)
+  {(a) Phân chia tuyến tính theo trục thời gian nội trạm (12 trạm độc lập, tổng 420.768 giờ)};
+
+\node[splitbox=NavyPrimary, minimum width=6.65cm, anchor=west] (tr) at (0, 1.60)
+  {\textbf{Train (70,9\% — 298.368 giờ)}\\{\tiny 03/2013 -- 12/2015 | Khớp duy nhất \code{StandardScaler}}};
+\node[splitbox=AmberAccent, minimum width=2.85cm, anchor=west] (td) at (6.75, 1.60)
+  {\textbf{Train-Dev}\\{\tiny 01--04/2016 (Đông--Xuân)}\\{\tiny 34.848 giờ}};
+\node[splitbox=TealAccent, minimum width=2.25cm, anchor=west] (dv) at (9.70, 1.60)
+  {\textbf{Dev (Hè)}\\{\tiny 05--08/2016}\\{\tiny 35.424 giờ}};
+\node[splitbox=CrimsonAccent, minimum width=3.35cm, anchor=west] (ts) at (12.05, 1.60)
+  {\textbf{Test (Cô lập 100\%)}\\{\tiny 09/2016 -- 02/2017 (Đông)}\\{\tiny 52.128 giờ (50.700 cửa sổ)}};
+
+% Mũi tên Fit -> Transform chống rò rỉ
+\draw[arr, dashed] (tr.south) -- ++(0,-0.34) -| (td.south);
+\draw[arr, dashed] ($(tr.south)+(0,-0.34)$) -| (dv.south);
+\draw[arr, dashed] ($(tr.south)+(0,-0.34)$) -| (ts.south);
+\node[font=\sffamily\tiny, color=NavyPrimary, fill=white, inner sep=1.5pt, anchor=west] at (0.35, 0.34)
+  {\textit{Chỉ \code{fit()} trên Train ($\mu_{\text{train}}=82{,}1942,\;\sigma_{\text{train}}=80{,}6958\,\ugm$) $\longrightarrow$ \code{transform()} trên 3 tập sau (0\% Data Leakage)}};
+
+% Ngoặc chọn checkpoint balanced_dev đặt gọn bên dưới mũi tên
+\draw[decorate, decoration={brace, amplitude=4pt, mirror}, thick, TealAccent]
+  ($(td.south west)+(0.08,-0.98)$) -- ($(dv.south east)+(-0.08,-0.98)$)
+  node[midway, below=3pt, font=\sffamily\tiny\bfseries, color=TealAccent]
+  {Chọn checkpoint \code{balanced\_dev} (50/50 Đông--Hè)};
+
+% --- Phần 2: Cơ chế Sliding Window & Hợp đồng Tensor ---
+\node[font=\sffamily\footnotesize\bfseries, color=NavyPrimary, anchor=west] at (0, -0.82)
+  {(b) Cơ chế cửa sổ trượt (Sliding Window) nội trạm và hợp đồng Tensor};
+
+% Dòng thời gian mẫu i
+\node[draw=NavyPrimary, fill=NavyPrimary!14, minimum width=6.55cm, minimum height=0.65cm, anchor=west, rounded corners=1.5pt] (x1) at (0.15, -1.58)
+  {\textbf{Đầu vào $\Xmat_i$}: $L = 96$h ($t_i \dots t_{i+95}$), $D \in \{1, 31\}$};
+\node[draw=CrimsonAccent, fill=CrimsonAccent!14, minimum width=2.85cm, minimum height=0.65cm, anchor=west, rounded corners=1.5pt] (y1) at (6.78, -1.58)
+  {\textbf{Nhãn $\mathbf{y}_i$}: $H \in \{24..192\}$h};
+
+% Dòng thời gian mẫu i+1 (dịch stride s)
+\node[draw=NavyPrimary!75, fill=NavyPrimary!8, minimum width=6.55cm, minimum height=0.65cm, anchor=west, rounded corners=1.5pt] (x2) at (1.05, -2.48)
+  {\textbf{Mẫu kế tiếp $\Xmat_{i+s}$}: dịch bước trượt \code{stride} $s$};
+\node[draw=CrimsonAccent!75, fill=CrimsonAccent!8, minimum width=2.85cm, minimum height=0.65cm, anchor=west, rounded corners=1.5pt] (y2) at (7.68, -2.48)
+  {\textbf{Nhãn $\mathbf{y}_{i+s}$}: $H$ giờ};
+
+\draw[arr] (0.15, -2.18) -- node[above, font=\sffamily\tiny] {$s$} (1.05, -2.18);
+
+% Hộp hợp đồng Tensor bên phải
+\node[draw=NavyPrimary, fill=LightTint, rounded corners=3pt, text width=4.65cm, inner sep=5pt, anchor=west, font=\sffamily\tiny] (contract) at (10.75, -2.03) {
+  \textbf{\color{NavyPrimary}Hợp đồng Tensor chuẩn hóa:}\\[2pt]
+  $\bullet$ Đầu vào: $\Xmat \in \R^{B \times 96 \times D}$ (\code{float32})\\
+  $\bullet$ Đầu ra: $\Yhat \in \R^{B \times H \times 1}$ (kênh $\PM$)\\
+  $\bullet$ \code{train\_stride=4} (Pretrain, 74.244 mẫu)\\
+  $\bullet$ \code{stride=2} (Finetune), \code{eval\_stride=1}\\
+  $\bullet$ Nhóm theo \code{station} $\Rightarrow$ không nối 2 trạm
+};
+\draw[arr] (y1.east) -- (contract.west |- y1.east);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ quy trình tiền xử lý nhân quả chống rò rỉ dữ liệu: (a) Phân chia 4 phân vùng tuyến tính theo thời gian kèm Train-only \code{StandardScaler}; (b) Bộ sinh cửa sổ trượt nội trạm và hợp đồng tensor $[B, 96, D] \to [B, H, 1]$.}
+\label{fig:ch2-pipeline}
+\end{figure}

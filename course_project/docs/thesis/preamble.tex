@@ -1,0 +1,252 @@
+% ==============================================================================
+% preamble.tex — CẤU HÌNH DÀN TRANG LUATEX + NEWCOMPUTERMODERN (MẶC ĐỊNH LATEX)
+% ==============================================================================
+\usepackage[a4paper, top=2.5cm, bottom=2.5cm, left=3.0cm, right=2.0cm, headheight=27pt]{geometry}
+\usepackage[english,vietnamese]{babel}
+\usepackage{csquotes}
+\DeclareQuoteAlias{english}{vietnamese}
+\usepackage{amsmath,amssymb,mathtools}
+
+% --- Font mặc định chuẩn LaTeX Unicode (NewComputerModern Book + Math) ---
+% Bảo toàn trọn vẹn thẩm mỹ Computer Modern kinh điển của Knuth đồng thời hỗ trợ
+% đầy đủ dấu thanh chồng tiếng Việt (ằắẳẵặ ềếểễệ ồốổỗộ ờớởỡợ ừứửữự) với 0 lỗi glyph.
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmainfont{NewCM10-Book.otf}[
+  BoldFont=NewCM10-Bold.otf,
+  ItalicFont=NewCM10-BookItalic.otf,
+  BoldItalicFont=NewCM10-BoldItalic.otf
+]
+\setsansfont{NewCMSans10-Book.otf}[
+  BoldFont=NewCMSans10-Bold.otf,
+  ItalicFont=NewCMSans10-BookOblique.otf,
+  BoldItalicFont=NewCMSans10-BoldOblique.otf
+]
+\setmonofont{NewCMMono10-Book.otf}[
+  BoldFont=NewCMMono10-Bold.otf,
+  ItalicFont=NewCMMono10-BookItalic.otf,
+  Scale=0.86
+]
+\setmathfont{NewCMMath-Book.otf}[
+  BoldFont=NewCMMath-Bold.otf
+]
+
+% --- Vi typographic (LuaLaTeX hỗ trợ đầy đủ protrusion + font expansion) ---
+\usepackage[final]{microtype}
+\usepackage{setspace}
+\onehalfspacing
+\setlength{\parindent}{1.0cm}
+\setlength{\parskip}{3pt plus 1pt minus 1pt}
+\emergencystretch=1.5em
+
+% --- Bảng biểu, đơn vị SI và số liệu ---
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{threeparttable}
+\usepackage{pdflscape}
+\usepackage{siunitx}
+\sisetup{
+  output-decimal-marker={,},
+  separate-uncertainty=true,
+  mode=text,
+  reset-text-series=false,
+  detect-weight=true,
+  group-digits=integer,
+  group-separator={.},
+  group-minimum-digits=4
+}
+
+% --- Đồ họa, màu sắc tiết chế học thuật, TikZ & PGFPlots ---
+\usepackage[table]{xcolor}
+\definecolor{NavyPrimary}{HTML}{1B365D}
+\definecolor{TealAccent}{HTML}{0F766E}
+\definecolor{AmberAccent}{HTML}{B45309}
+\definecolor{CrimsonAccent}{HTML}{991B1B}
+\definecolor{SlateGray}{HTML}{475569}
+\definecolor{LightTint}{HTML}{F8FAFC}
+\definecolor{BorderGray}{HTML}{CBD5E1}
+
+\usepackage{graphicx}
+\graphicspath{
+  {figures/}
+  {figures/ui/}
+  {figures/eda/}
+  {figures/v3/}
+}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage[font=small, labelfont={bf,color=NavyPrimary}, labelsep=period, justification=centering]{caption}
+\usepackage{subcaption}
+
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{
+  compat=1.18,
+  /pgf/number format/use comma,
+  /pgf/number format/1000 sep={.}
+}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.geometric,calc,decorations.pathreplacing}
+
+% --- Danh sách, hộp ghi chú, mã nguồn ---
+\usepackage{enumitem}
+\setlist[itemize]{topsep=3pt, itemsep=2pt, parsep=0pt}
+\setlist[enumerate]{topsep=3pt, itemsep=2pt, parsep=0pt}
+
+\usepackage[most]{tcolorbox}
+\newtcolorbox{keyfinding}[1][]{
+  colback=LightTint,
+  colframe=NavyPrimary,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  boxrule=0.6pt,
+  arc=2pt,
+  left=8pt, right=8pt, top=6pt, bottom=6pt,
+  title=#1
+}
+
+\usepackage{listings}
+\lstdefinestyle{codeStyle}{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{LightTint},
+  frame=single,
+  rulecolor=\color{BorderGray},
+  framesep=4pt,
+  breaklines=true,
+  breakatwhitespace=false,
+  numbers=left,
+  numberstyle=\tiny\color{SlateGray},
+  numbersep=6pt,
+  keywordstyle=\bfseries\color{NavyPrimary},
+  commentstyle=\itshape\color{TealAccent},
+  stringstyle=\color{AmberAccent},
+  showstringspaces=false,
+  tabsize=4,
+  columns=flexible,
+  keepspaces=true,
+  captionpos=t
+}
+\lstset{style=codeStyle}
+\renewcommand{\lstlistingname}{Đoạn mã}
+
+% --- Tiêu đề chương/mục & Header/Footer ---
+\usepackage{titlesec}
+\titleformat{\chapter}[display]
+  {\normalfont\Large\bfseries\color{NavyPrimary}}
+  {\MakeUppercase{\chaptertitlename}\ \thechapter}{4pt}
+  {\LARGE\bfseries\color{NavyPrimary}}[\vspace{2pt}\titlerule]
+\titlespacing*{\chapter}{0pt}{-18pt}{18pt}
+
+\titleformat{\section}
+  {\normalfont\large\bfseries\color{NavyPrimary}}
+  {\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{14pt plus 3pt minus 2pt}{6pt}
+
+\titleformat{\subsection}
+  {\normalfont\normalsize\bfseries\color{NavyPrimary!90!black}}
+  {\thesubsection.}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{10pt plus 2pt minus 2pt}{4pt}
+
+\titleformat{\subsubsection}
+  {\normalfont\normalsize\bfseries\itshape}
+  {\thesubsubsection.}{0.5em}{}
+
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{SlateGray}\nouppercase{\leftmark}}
+\fancyhead[R]{\footnotesize\color{SlateGray}\ReportProjectCode}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{BorderGray}\leaders\hrule height \headrulewidth\hfill}}
+\fancypagestyle{plain}{
+  \fancyhf{}
+  \fancyfoot[C]{\small\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+}
+
+% --- Tài liệu tham khảo (BibLaTeX + Biber) ---
+\usepackage[
+  backend=biber,
+  language=english,
+  style=numeric-comp,
+  sorting=nyt,
+  maxbibnames=6,
+  minbibnames=3,
+  giveninits=true,
+  doi=true,
+  url=true,
+  isbn=false
+]{biblatex}
+\addbibresource{references.bib}
+\DeclareLanguageMapping{vietnamese}{english}
+\DefineBibliographyStrings{english}{
+  bibliography={Tài liệu tham khảo},
+  references={Tài liệu tham khảo}
+}
+
+% --- Liên kết chéo thông minh & PDF Bookmarks ---
+\usepackage{xurl}
+\usepackage[
+  unicode=true,
+  colorlinks=true,
+  linkcolor=NavyPrimary,
+  citecolor=TealAccent,
+  urlcolor=NavyPrimary!80!blue,
+  bookmarks=true,
+  bookmarksnumbered=true,
+  bookmarksopen=true,
+  bookmarksopenlevel=2,
+  pdfpagemode=UseOutlines
+]{hyperref}
+\hypersetup{
+  pdftitle={Dự báo nồng độ bụi mịn PM2.5 tại Bắc Kinh bằng các mô hình học sâu chuỗi thời gian},
+  pdfauthor={Nhóm 07 - DL-PM25-BJ},
+  pdfsubject={Báo cáo tổng kết môn Học sâu (Deep Learning)},
+  pdfkeywords={PM2.5, Beijing, Informer, PatchTST, DLinear, LSTM, PeakShapeLoss, XAI, SHAP, Integrated Gradients}
+}
+\pdfstringdefDisableCommands{%
+  \def\code#1{#1}%
+  \def\PM{PM2.5}%
+  \def\PMten{PM10}%
+  \def\HorizonSet{H in {24, 48, 96, 192}}%
+}
+
+\usepackage[nameinlink,noabbrev]{cleveref}
+\crefname{chapter}{Chương}{Các chương}
+\Crefname{chapter}{Chương}{Các chương}
+\crefname{appendix}{Phụ lục}{Các phụ lục}
+\Crefname{appendix}{Phụ lục}{Các phụ lục}
+\crefname{section}{Mục}{Các mục}
+\Crefname{section}{Mục}{Các mục}
+\crefname{subsection}{Mục}{Các mục}
+\Crefname{subsection}{Mục}{Các mục}
+\crefname{table}{Bảng}{Các bảng}
+\Crefname{table}{Bảng}{Các bảng}
+\crefname{figure}{Hình}{Các hình}
+\Crefname{figure}{Hình}{Các hình}
+\crefname{equation}{Công thức}{Các công thức}
+\Crefname{equation}{Công thức}{Các công thức}
+\crefname{lstlisting}{Đoạn mã}{Các đoạn mã}
+\Crefname{lstlisting}{Đoạn mã}{Các đoạn mã}
+
+% --- Tên tiếng Việt chuẩn hóa ---
+\addto\captionsvietnamese{%
+  \renewcommand{\contentsname}{MỤC LỤC}%
+  \renewcommand{\listfigurename}{DANH MỤC HÌNH ẢNH, SƠ ĐỒ}%
+  \renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}%
+  \renewcommand{\chaptername}{Chương}%
+  \renewcommand{\appendixname}{Phụ lục}%
+  \renewcommand{\figurename}{Hình}%
+  \renewcommand{\tablename}{Bảng}%
+}
+
+% Hỗ trợ bảng đánh số theo chương và mục lục chi tiết tới tiểu mục
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+\numberwithin{equation}{chapter}
+\numberwithin{table}{chapter}
+\numberwithin{figure}{chapter}

@@ -1,0 +1,84 @@
+% ==============================================================================
+% figures/fig_ch3_c4.tex — SƠ ĐỒ VECTOR TIKZ: KIẾN TRÚC PHÂN TẦNG C4 (CẬP NHẬT)
+% ==============================================================================
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  layer/.style={draw=NavyPrimary, rounded corners=2.5pt, fill=LightTint, text width=15.4cm, inner sep=4.5pt, align=left},
+  hdr/.style={fill=#1, text=white, font=\sffamily\scriptsize\bfseries, rounded corners=2pt, inner sep=3.5pt, minimum width=3.55cm, align=center},
+  box/.style={draw=#1!75, fill=#1!6, rounded corners=2pt, text width=3.35cm, minimum height=3.25cm, inner sep=4pt, align=left, font=\sffamily\tiny},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, NavyPrimary}
+]
+% Lớp trên: Quản trị cấu hình & Tái lập
+\node[fill=NavyPrimary, text=white, rounded corners=2pt, minimum width=15.6cm, inner sep=4pt, font=\sffamily\scriptsize\bfseries] (top_h)
+  {LỚP QUẢN TRỊ CẤU HÌNH TẬP TRUNG \& TÁI LẬP (Config Decoupling \& Evidence-First)};
+\node[layer, below=0pt of top_h, font=\sffamily\tiny] (top_b) {
+  $\bullet$ \code{configs/default.yaml} \& \code{smoke\_test.yaml} (Single Source of Truth) \hfill
+  $\bullet$ 3 seeds \code{[42, 1024, 2026]}, \code{cudnn.deterministic=True} \\
+  $\bullet$ DVC S3 + DagsHub + MLflow Registry (\code{src/mlops/}) \hfill
+  $\bullet$ Kiểm thử tự động \code{pytest} (138/138 PASS) \& CI 2-Job
+};
+
+% 4 phân hệ Container (C4 Level 2)
+\node[hdr=NavyPrimary, below=5.5mm of top_b.south west, anchor=north west] (h1) {WP01: DATA PIPELINE};
+\node[hdr=TealAccent, right=3.5mm of h1] (h2) {WP02 \& WP03: MODELS};
+\node[hdr=AmberAccent, right=3.5mm of h2] (h3) {WP04 \& WP06: XAI / EVAL};
+\node[hdr=CrimsonAccent, right=3.5mm of h3] (h4) {WP05: OBSERVATORY \& OPS};
+
+\node[box=NavyPrimary, below=0pt of h1] (b1) {
+  $\bullet$ UCI PRSA (12 trạm, 420.768 giờ)\\
+  $\bullet$ Chia tuyến tính 4 tập\\
+  \quad Train / Train-Dev / Dev / Test\\
+  $\bullet$ Nội suy nhân quả \& ffill\\
+  $\bullet$ 16 hướng gió One-Hot + Sin/Cos\\
+  $\bullet$ Train-only \code{StandardScaler} ($D{=}31$)\\
+  $\bullet$ Sliding Window $L{=}96$h
+};
+\node[box=TealAccent, below=0pt of h2] (b2) {
+  $\bullet$ \code{BaseTimeSeriesModel}\\
+  \quad $[B,96,D] \to [B,H,1]$\\
+  $\bullet$ Baseline: LSTM, DLinear\\
+  $\bullet$ SOTA: Informer, PatchTST\\
+  $\bullet$ \code{PeakShapeLoss} ($\alpha{=}0{,}15$)\\
+  $\bullet$ \code{balanced\_dev} Checkpoint\\
+  $\bullet$ Fine-tune 12 trạm (4 chiến lược)
+};
+\node[box=AmberAccent, below=0pt of h3] (b3) {
+  $\bullet$ \code{MetricsCalculator} \& Pydantic\\
+  $\bullet$ Z-score + Vật lý (\ugm)\\
+  $\bullet$ PeakCap, SpikeMAE, AQI-4\\
+  $\bullet$ Ablation 1, 2, 3 (3 seeds)\\
+  $\bullet$ \code{SHAPExplainer} (Global)\\
+  $\bullet$ \code{IGExplainer} (Smog Spikes)\\
+  $\bullet$ \code{LogicalFeatureMapper} (14 biến)
+};
+\node[box=CrimsonAccent, below=0pt of h4] (b4) {
+  $\bullet$ 68 mô hình ONNX (\code{opset=17})\\
+  $\bullet$ Backend FastAPI Torch-Free\\
+  \quad (VmHWM 239\,MiB, LRU=2)\\
+  $\bullet$ SPA React 19 + ECharts 5\\
+  \quad (4 không gian Observatory)\\
+  $\bullet$ Docker Multi-Stage 3 cấp\\
+  $\bullet$ Nginx HTTPS + systemd VPS
+};
+
+\draw[arr] (b1.east) -- (b2.west);
+\draw[arr] (b2.east) -- (b3.west);
+\draw[arr] (b3.east) -- (b4.west);
+\foreach \x in {h1,h2,h3,h4} \draw[arr, dashed, SlateGray] (\x.north |- top_b.south) -- (\x.north);
+
+% Lớp dưới: Artifact, Cổng V1-V7 & Bằng chứng
+\node[fill=NavyPrimary, text=white, rounded corners=2pt, minimum width=15.6cm, inner sep=4pt, font=\sffamily\scriptsize\bfseries, below=5.5mm of b1.south west, anchor=north west] (bot_h)
+  {LỚP LƯU TRỮ ARTIFACT, CỔNG XÁC MINH V1--V7 \& BÁO CÁO NGHIỆM THU};
+\node[layer, below=0pt of bot_h, font=\sffamily\tiny] (bot_b) {
+  $\bullet$ 280 checkpoints (\code{.pt}), 68 ONNX (\code{103,17 MiB}), \code{onnx\_manifest.json} (parity $< 4{,}2 \times 10^{-7}$) \hfill
+  $\bullet$ Cổng vệ sinh Git V7 \& \code{docs/{reports,dev-logs,bug-fixes,experiences}/}
+};
+\foreach \x in {b1,b2,b3,b4} \draw[arr, dashed, SlateGray] (\x.south) -- (\x.south |- bot_h.north);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ kiến trúc tổng thể hệ thống dự báo $\PM$ Bắc Kinh theo mô hình phân tầng Top-Down C4 Model (đồng bộ với kiến trúc sản xuất FastAPI + ONNX + React 19 Observatory).}
+\label{fig:ch3-c4}
+\end{figure}
