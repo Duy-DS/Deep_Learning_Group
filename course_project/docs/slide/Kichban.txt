@@ -1,0 +1,56 @@
+Phần mở đầu: Title & Agenda (Slide 01–02)
+- Slide 01 (Title): Giữ chuẩn học thuật SGU — Logo Khoa Toán – Ứng dụng, tên đề tài chính thức, GVHD TS. Đỗ Như Tài, Nhóm 07 (5 thành viên kèm MSSV), link Live Demo [https://pm25.joiboi.app](https://pm25.joiboi.app) và DagsHub.
+- Slide 02 (AGENDA): Thiết kế tối giản trên nền trắng giống mẫu ICIT24_Polyp: tiêu đề AGENDA lớn bên trái, 5 mục đánh số 1. đến 5. nối bằng đường chấm dẫn (……) tới số slide hoặc từ khóa tóm tắt bên phải để hội đồng nắm ngay luồng bài trình bày.
+1. Introduction (Slide 03–04 | 1 phút 30 giây)
+- Slide 03 — Bài toán & Thách thức thực tiễn:
+  - Trái (draw.io): Sơ đồ địa hình lòng chảo Bắc Kinh (Phía Bắc: dãy Yên Sơn + gió Tây Bắc sạch wd_NW; Phía Nam: vành đai công nghiệp Hà Bắc + khí ẩm dewp; Trung tâm: 12 trạm UCI PRSA ID 501, 420.768 giờ).
+  - Phải (Điểm nhấn kể chuyện): Nêu 2 thách thức cốt lõi dẫn từ dữ liệu: (1) Hơn 70% biến thiên $\text{PM}_{2.5}$ do khí tượng chi phối (Zhang et al., 2017); (2) Dịch chuyển phân phối mùa vụ (Seasonal Distribution Shift) — Dev mùa Hè ($\text{Var}=0{,}2619$) lệch ~3,3–4× so với Test mùa Đông ($>500\ \mu\text{g/m}^3$).
+- Slide 04 — Câu hỏi Nghiên cứu & Đóng góp mới:
+  - Trên: Bảng rút gọn Ma trận Khoa học (Bảng 0.1) với đúng 4 hàng: RQ1 (Đa biến $D=31$ vs. Đơn biến $D=1$), RQ2 (Đánh đổi 4 kiến trúc LSTF & ProbSparse Attention), RQ3 (Minh bạch vật lý qua SHAP & IG tại đỉnh $\ge 150\ \mu\text{g/m}^3$) và Mở rộng H4 (Station Fine-Tuning 12 trạm).
+  - Dưới: 4 thẻ ngang tóm tắt 4 đóng góp mới (Pipeline chống rò rỉ + balanced_dev, PeakShapeLoss + 4 chiến lược Fine-tuning, XAI kiểm chứng vật lý, Hệ thống Torch-Free ONNX < 240 MiB RAM).
+2. Related works (Slide 05–06 | 1 phút 20 giây)
+- Slide 05 — 4 Thế hệ Dự báo & Cuộc tranh luận LSTF (Trích dẫn chuẩn IEEE ở chân trang):
+  - Sơ đồ tiến hóa ngang (draw.io): Hóa–lý (CTM) $\rightarrow$ Thống kê (ARIMA) $\rightarrow$ Học sâu tuần tự (LSTM — Hochreiter & Schmidhuber, 1997) $\rightarrow$ Kỷ nguyên LSTF hiện đại:
+    - Informer (Zhou et al., AAAI 2021): ProbSparse Self-Attention $O(L \log L)$, Distilling, Generative Decoder.
+    - DLinear (Zeng et al., AAAI 2023): Phản biện "Are Transformers Effective?" — phân rã Trend–Seasonal siêu nhẹ (4.688 tham số).
+    - PatchTST (Nie et al., ICLR 2023): Phân mảnh chuỗi (Patching $P=12, S=6 \Rightarrow 15$ patches) + Độc lập kênh (Channel-Independence).
+  - Bảng so sánh gọn (kế thừa Bảng 1.1–1.2): So sánh 4 đại diện theo 3 cột Xử lý kênh, Độ phức tạp và Số tham số.
+- Slide 06 — XAI, Fine-tuning & Khoảng trống Nghiên cứu (Research Gaps):
+  - Trái: Tóm tắt nhanh nền tảng hậu nghiệm SHAP (Lundberg & Lee, 2017 — toàn cục) vs. Integrated Gradients (Sundararajan et al., 2017 — cục bộ đỉnh ô nhiễm) và tinh chỉnh hiệu quả tham số LoRA / L2-SP.
+  - Phải (Khung nhấn màu cam — Cầu nối sang Phần 3): Chốt 3 khoảng trống nghiên cứu mà các nghiên cứu rời rạc trước đây chưa giải quyết trọn vẹn:
+    1. Thiếu đối chứng công bằng 3 seeds giữa DLinear vs. Informer/PatchTST trên bài toán đa biến khí tượng khắc nghiệt có lệch phân phối mùa vụ.
+    2. Ít công trình kiểm chứng định lượng XAI gắn với cơ chế vật lý nghịch nhiệt và sự phân hóa vi khí hậu 12 trạm.
+    3. Hầu hết dừng ở notebook, thiếu giải pháp triển khai nhẹ không phụ thuộc PyTorch trên hạ tầng giới hạn RAM.
+3. Proposed method (Slide 07–09 | 2 phút 30 giây)
+- Slide 07 — Kiến trúc Tổng thể C4 & Pipeline Chống Rò Rỉ Dữ liệu:
+  - Trên (draw.io): Luồng 4 tầng theo mô hình C4 (WP01 $\rightarrow$ WP06) tích hợp kích thước tensor (giống slide_paper_present_sample): 12 trạm UCI (420.768h, 0.98% thiếu) $\rightarrow$ Chia 4 tập nhân quả (70.9 / 8.3 / 8.4 / 12.4%) $\rightarrow$ Train-only StandardScaler (μ=82.19, σ=80.70) $\rightarrow$ Sliding Window nội trạm [B, 96, 31] -> [B, H, 1].
+  - Dưới: Biểu đồ phân vùng mùa vụ minh họa trực quan vị trí Train-Dev (Đông, $\text{Var}=0{,}8735$) và Dev (Hè, $\text{Var}=0{,}2619$).
+- Slide 08 — 4 Đóng góp Tối ưu Thuật toán Trọng tâm (Mục 3.3.2):
+  - Bố cục lưới 2×2 gọn gàng, có công thức ngắn và bằng chứng định lượng đi kèm:
+    1. Chọn checkpoint balanced_dev (CT 3.1): $S_{\text{bal}} = 0{,}5\frac{\text{MSE}_{\text{td}}}{\text{Var}_{\text{td}}} + 0{,}5\frac{\text{MSE}_{\text{dev}}}{\text{Var}_{\text{dev}}}$ — triệt tiêu overfit mùa Hè.
+    2. Hàm mất mát bắt đỉnh PeakShapeLoss (CT 3.2–3.3): Trọng số vượt ngưỡng ($\tau_z=0{,}84, \alpha=0{,}15, w_{\max}=3{,}0$) + sai phân bậc nhất ($\lambda_{\text{slope}}=0{,}05$).
+    3. Gỡ chuẩn hóa kép (Tắt RevIN theo A/B): Chứng minh A/B tắt RevIN sau StandardScaler giúp giảm 11,6%–23,2% MSE cho PatchTST và 16,2%–25,7% MSE cho Informer.
+    4. Fine-tuning Cục bộ Cách B (4 chiến lược): Đối chứng head_only, discriminative_lr, gradual_unfreeze, lora_l2sp (chọn hoàn toàn trên balanced_dev).
+- Slide 09 — Phân hệ XAI & Kiến trúc Triển khai Torch-Free ONNX:
+  - Trái (draw.io): Luồng XAI gồm _HorizonModel $\rightarrow$ SHAPExplainer (Global) + IGExplainer (Cohort A: 30 Spike vs. 30 Normal, $m=50$ bước Riemann) $\rightarrow$ LogicalFeatureMapper (gộp 16 wd_* + 4 Sin/Cos về 14 biến vật lý).
+  - Phải (draw.io): Kiến trúc 3 tầng Beijing PM2.5 Atmospheric Observatory: 280 .pt $\xrightarrow{\text{opset=17}}$ 68 ONNX (sai lệch V1 0,000034 µg/m³, 0% Informer drift) $\rightarrow$ FastAPI + BoundedComputeGate (LRU=2) $\rightarrow$ React 19 + ECharts 5 SPA (Multi-stage Docker + CI 2-Job).
+4. Experiments and Discussion (Slide 10–13 | 3 phút 50 giây)
+- Slide 10 — Kết quả RQ1 & RQ2 (Bảng 4.3, Ablation 1 & 3):
+  - Trái: Bảng Booktabs 3 dòng (Bảng 4.3 tại $H=24$, 3 seeds) khẳng định sự phân vai: DLinear vô địch MSE (0,8127, 46,19 MB VRAM), PatchTST vô địch MAE (46,96 µg/m³) & bắt đỉnh (72,76%).
+  - Phải: Biểu đồ Ablation 1 (RQ1) nhấn mạnh đảo chiều của DLinear (từ +30,40% suy giảm ở $D=15$ sang -3,98% cải thiện ở $D=31$), PatchTST -4,23% MAE, đồng thời báo cáo trung thực nhiễu chéo kênh ở LSTM (+30,40%) & Informer (+6,01%); kèm hộp Ablation 3 (RQ2) (ProbSparse giảm 9,52%–12,33% VRAM và 0,80%–2,14% RMSE).
+- Slide 11 — Kết quả Mở rộng H4: Station Fine-Tuning 12 Trạm (Hình 4.3, Bảng 4.5–4.6):
+  - Trái: Biểu đồ cột Hình 4.3 ($\Delta\text{Test MSE}$ qua 4 chân trời $H=24..192$).
+  - Phải: Bảng 4.5 rút gọn & thảo luận sự phân hóa theo chân trời: $H=24$ nên dùng head_only chống quá khớp; sang chân trời trung–dài (gradual_unfreeze), Informer thắng 12/12 trạm ở $H=48$ (+5,14%), đạt 1,4327 tại $H=192$ (thấp nhất toàn bảng) và DLinear thắng 12/12 trạm ở $H=192$ (+2,54%).
+- Slide 12 — Kết quả RQ3 (XAI), Cảnh báo AQI-4 & Thảo luận Sai số (Mục 4.4, 5.2):
+  - Trên: Biểu đồ đôi SHAP Global (pm2.5 $\rightarrow$ dewp $\rightarrow$ pres) vs. IG Smog Spikes ($\delta_{\text{Riemann}} = 3{,}24 \times 10^{-7}$, pres/dewp tăng vọt >3,2× từ $t-36$ đến $t-6$h).
+  - Dưới (2 cột Discussion):
+    - Cột Trái (Định lượng & AQI-4): Cohort B giảm 7,13% MAE vùng đỉnh tại $H=12$h (1.906 đỉnh v3); trên 50.700 cửa sổ Test, DLinear dẫn đầu Smog Recall (79,99% @ 6h) còn PatchTST vô địch AQI-4 (71,02% @ 6h).
+    - Cột Phải (Thảo luận lỗi trung thực — Mục 5.2): Giải thích 2 giới hạn cốt lõi là Peak Smoothing (do MSE) và Phase Lag (trễ pha khi gió Tây Bắc thổi tan bụi đột ngột do thiếu NWP).
+- Slide 13 — Đánh giá Triển khai Thực tế (V6 Benchmark) & Kiểm thử Kỹ nghệ:
+  - Trái: 4 ảnh chụp thật hoặc khung minh họa 4 tab của [https://pm25.joiboi.app](https://pm25.joiboi.app) (Map & Forecast, XAI Lab, Model Arena, CSV Sandbox).
+  - Phải: Bảng 4.10 rút gọn (239,07 MiB Peak RAM VmHWM trên VPS 837 MiB, 0 Swap, 311,27 ms độ trễ PatchTST ấm, 0 lỗi 502 khi burst 6 client) + 3 chốt kiểm chứng kỹ nghệ (138/138 pytest PASS, Smoke Test CPU 77,08s, dọn 142,48 MiB rác Git bằng cổng V7).
+5. Conclusion (Slide 14 | 45 giây)
+- Trái:
+  - Kết luận (Chốt câu trả lời 3 RQs + H4): Tóm gọn trong 4 gạch đầu dòng súc tích (Đa biến cần kiến trúc độc lập kênh; DLinear–PatchTST bổ trợ nhau; Fine-tuning bứt phá ở chân trời dài; XAI khớp vật lý & triển khai thành công Torch-Free ONNX).
+  - Hạn chế & Hướng phát triển (Future Work): Kết hợp Spatio-Temporal GNN + NWP triệt tiêu trễ pha; bổ sung Conformal Prediction / INT8 ONNX hướng tới ứng dụng quan trắc chất lượng không khí tại Hà Nội và TP. HCM.
+- Phải: Khung THANK YOU — Q&A kèm 2 mã QR Code dẫn tới [https://pm25.joiboi.app](https://pm25.joiboi.app) và kho DagsHub / GitHub.
