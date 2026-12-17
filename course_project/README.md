@@ -9,7 +9,7 @@
 [![Live Demo](https://img.shields.io/badge/Live_Demo-pm25.joiboi.app-10b981?style=for-the-badge)](https://pm25.joiboi.app)
 [![Docker](https://img.shields.io/badge/Docker-Multi--Stage_3--Tier-2496ed?style=for-the-badge&logo=docker)](#)
 
-> **Mã đề tài:** `DL-PM25-BJ` | **Mã quản lý công việc:** `BPM25` | **Live Production Observatory:** [**https://pm25.joiboi.app**](https://pm25.joiboi.app) | **DagsHub MLOps:** [**tranchivy2005official/beijing-pm25-deeplearning**](https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning)
+> **Mã đề tài:** `DL-PM25-BJ` | **Mã quản lý công việc:** `BPM25` | **Live Production Observatory:** [**https://pm25.joiboi.app**](https://pm25.joiboi.app) | **DagsHub MLOps:** [**tranchivy2005official/beijing-pm25-deeplearning**](https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning) | **MLFLOW:**[logs](https://dagshub.com/tranchivy2005official/beijing-pm25-deeplearning.mlflow/) | **DRIVE:**[**Checkpoints**](https://drive.google.com/drive/folders/1AaKHRC-_WUQ5eZSdY9nRcINfQkfcefJL?usp=sharing)
 >
 > **Phạm vi thực nghiệm chuẩn hóa:** **12 trạm quan trắc chất lượng không khí Bắc Kinh** (UCI PRSA `2013–2017`) • **$D=31$ đặc trưng đa biến** ($11$ biến khí thải/khí tượng + $4$ cyclic $\sin/\cos$ + $16$ one-hot `wd_*`) & **$D=1$ đơn biến** (`pm2.5`) • Chuỗi thời gian dài ($L=96 \rightarrow H \in \{24, 48, 96, 192\}$) • **3 Random Seeds** `[42, 1024, 2026]` • **Fine-tuning 4 chiến lược Cách B (`T0304`)** • **280 checkpoint v3 quản trị qua DagsHub DVC S3** • **68 mô hình ONNX `opset=17`** (`torch-free` runtime) • **XAI Glass-Box** (`SHAP` & `Integrated Gradients`) • Quản trị dự án *Evidence-First*.
 
